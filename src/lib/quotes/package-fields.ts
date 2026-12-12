@@ -1,4 +1,4 @@
-import type { SolarTier } from './pricing'
+import { WATTS_PER_PANEL, type SolarTier } from './pricing'
 import { bimonthlyGenerationKwh } from './finance'
 import { financingForTier } from './financing'
 import {
@@ -27,6 +27,7 @@ export type PackageFieldKey =
   | 'fecha'
   | 'paneles'
   | 'precio'
+  | 'wattsPorPanel'
   | 'kwp'
   | 'kwhGenerados'
   | 'consumoFrase'
@@ -64,6 +65,10 @@ export function buildPackageFieldValues(
     fecha: formatQuoteDate(now),
     paneles: String(tier.panels),
     precio: formatMxn(tier.priceMxn),
+    // Drawn, not part of the art: `build-quote-template.mjs --package`
+    // blanks the wattage the Figma frame bakes in, so a change of panel
+    // is this constant and not a re-export.
+    wattsPorPanel: `${WATTS_PER_PANEL} W`,
     kwp: formatKwp(tier.systemKw),
     // Same derivation as `buildFinancials`, so the full proposal and
     // this sheet print the same generation for the same tier.

@@ -214,9 +214,9 @@ describe('sendQuoteProposal — the happy path', () => {
     expect(h.renderQuotePdf.mock.calls[0][0]).toMatchObject({
       nombre: 'Osvaldo Coyac',
       paneles: '14',
-      precio: '$ 127,000',
+      precio: '$ 133,900',
       gastoSinBimestre: '$ 10,237',
-      ahorro25Anios: '$ 2,250,258',
+      ahorro25Anios: '$ 2,243,358',
     })
   })
 
@@ -275,14 +275,14 @@ describe('sendQuoteProposal — the happy path', () => {
 
 describe('sendQuoteProposal — what the sale sees afterwards', () => {
   it('carries the quoted figures onto the open deal', async () => {
-    // The board used to show a $0 card next to a $127,000 proposal,
+    // The board used to show a $0 card next to a $133,900 proposal,
     // because nothing wrote the numbers back out of the PDF.
     const db = fakeDb()
     await sendQuoteProposal(db, { ...ARGS, extraction: reading() })
 
     expect(db.dealUpdates).toEqual([
       {
-        value: 127_000,
+        value: 133_900,
         panel_count: 14,
         quote_url: 'https://storage.test/account-acct-1/1-propuesta.pdf',
       },
@@ -326,7 +326,7 @@ describe('sendQuoteProposal — what the sale sees afterwards', () => {
         contact_id: 'contact-1',
         conversation_id: 'conv-1',
         title: 'Tony Rojas',
-        value: 127_000,
+        value: 133_900,
         currency: 'MXN',
         panel_count: 14,
         quote_url: 'https://storage.test/account-acct-1/1-propuesta.pdf',

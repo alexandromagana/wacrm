@@ -4,7 +4,7 @@
 //   npx tsx scripts/proof-quote.ts [outPath]
 //
 // Uses Osvaldo Coyac's real receipt (2,135 kWh average -> 14 panels,
-// 8.75 kW, $127,000; $10,237.30 a bimester) and a long accented name, so
+// 8.89 kW, $133,900; $10,237.30 a bimester) and a long accented name, so
 // both the plain fields and the shrink-to-fit path get exercised.
 import { writeFile } from 'node:fs/promises'
 import { resolveQuote } from '../src/lib/quotes/pricing'

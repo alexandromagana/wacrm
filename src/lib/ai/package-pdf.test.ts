@@ -121,7 +121,7 @@ describe('sendPackageSheet', () => {
     expect(outcome).toMatchObject({ kind: 'sent', panels: 12 })
     expect(h.renderPackagePdf.mock.calls[0][0]).toMatchObject({
       paneles: '12',
-      precio: '$ 106,900',
+      precio: '$ 111,800',
     })
     expect(h.engineSendMedia).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -136,7 +136,7 @@ describe('sendPackageSheet', () => {
     )
     expect(db.dealUpdates).toEqual([
       {
-        value: 106_900,
+        value: 111_800,
         panel_count: 12,
         quote_url: 'https://cdn.test/cotizacion.pdf',
       },

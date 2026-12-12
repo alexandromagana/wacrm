@@ -53,13 +53,13 @@ describe('cumulativeFactor', () => {
 })
 
 describe('bimonthlyGenerationKwh', () => {
-  it('gives 159.375 kWh per panel', () => {
-    // 625 W x 5 h x 0.85 / 1000 x 60 d
-    expect(bimonthlyGenerationKwh(1)).toBe(159.375)
+  it('gives 161.925 kWh per panel', () => {
+    // 635 W x 5 h x 0.85 / 1000 x 60 d
+    expect(bimonthlyGenerationKwh(1)).toBe(161.925)
   })
 
   it('scales linearly', () => {
-    expect(bimonthlyGenerationKwh(14)).toBeCloseTo(2231.25, 6)
+    expect(bimonthlyGenerationKwh(14)).toBeCloseTo(2266.95, 6)
     expect(bimonthlyGenerationKwh(0)).toBe(0)
   })
 
@@ -92,7 +92,7 @@ describe('buildFinancials — Osvaldo, the reference case', () => {
 
   it('lands on the 14-panel tier', () => {
     expect(tier).toEqual(TIER_14)
-    expect(tier.priceMxn).toBe(127_000)
+    expect(tier.priceMxn).toBe(133_900)
   })
 
   it('produces the six card amounts', () => {
@@ -101,14 +101,14 @@ describe('buildFinancials — Osvaldo, the reference case', () => {
     expect(Math.round(f.sinPaneles25Anios)).toBe(2_392_448)
     expect(f.conPanelesBimestre).toBe(65)
     expect(f.conPaneles12Meses).toBe(390)
-    expect(Math.round(f.conPaneles25Anios)).toBe(142_190)
+    expect(Math.round(f.conPaneles25Anios)).toBe(149_090)
   })
 
   it('produces the savings, payback and generation', () => {
-    expect(Math.round(f.ahorro25Anios)).toBe(2_250_258)
+    expect(Math.round(f.ahorro25Anios)).toBe(2_243_358)
     expect(f.paybackAnios).toBe(2)
-    expect(f.paybackMeses).toBe(1)
-    expect(f.kwhGeneradosBimestre).toBeCloseTo(2231.25, 6)
+    expect(f.paybackMeses).toBe(2)
+    expect(f.kwhGeneradosBimestre).toBeCloseTo(2266.95, 6)
   })
 
   it('keeps the cards internally consistent', () => {
@@ -143,7 +143,7 @@ describe('buildFinancials — guards', () => {
   })
 
   it('refuses when the system would not pay for itself in 25 years', () => {
-    // $200/bimester against a $140,000 system: $810/yr of savings.
+    // $200/bimester against a $300,000 system: $810/yr of savings.
     const big = SOLAR_TIERS[SOLAR_TIERS.length - 1]
     expect(buildFinancials({ costoBimestralMxn: 200, tier: big })).toBeNull()
   })

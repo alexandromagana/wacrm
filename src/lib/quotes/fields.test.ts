@@ -145,9 +145,9 @@ describe('buildQuoteFieldValues', () => {
       folio: 'GE-2026-4F7A',
       fecha: '11 / 08 / 2026',
       paneles: '10',
-      wattsPorPanel: '625 W',
-      kwp: '6.25 kWp',
-      precio: '$ 95,000',
+      wattsPorPanel: '635 W',
+      kwp: '6.35 kWp',
+      precio: '$ 98,800',
       precotizacion:
         'PRECOTIZACIÓN GE-2026-4F7A  ·  VIGENCIA 15 DÍAS NATURALES',
       // No readable bill: every financial field blank, none invented.
@@ -164,20 +164,20 @@ describe('buildQuoteFieldValues', () => {
       // The annex fills in regardless: it is priced off the tier, not
       // off the bill the customer never sent.
       folioFinanciamiento: 'GE-2026-4F7A',
-      sistemaFinanciado: '10 paneles de 625 W con microinversores Hoymiles',
-      enganche: '$11,400.00',
-      mensualidad12: '$9,115.41',
-      mensualidad24: '$4,877.31',
-      mensualidad36: '$3,506.13',
-      mensualidad48: '$2,854.91',
-      mensualidad60: '$2,494.49',
+      sistemaFinanciado: '10 paneles de 635 W con microinversores Hoymiles',
+      enganche: '$11,856.00',
+      mensualidad12: '$9,480.02',
+      mensualidad24: '$5,072.40',
+      mensualidad36: '$3,646.37',
+      mensualidad48: '$2,969.11',
+      mensualidad60: '$2,594.27',
     })
   })
 
   it('prices the annex off the tier even with no readable bill', () => {
-    // $95,000 x 1.20 = $114,000; 10% of that is the down payment.
+    // $98,800 x 1.20 = $118,560; 10% of that is the down payment.
     const v = buildQuoteFieldValues({ ...base, nombre: null })
-    expect(v.enganche).toBe('$11,400.00')
+    expect(v.enganche).toBe('$11,856.00')
     expect(v.gastoSinBimestre).toBe('') // the bill-driven half stays blank
   })
 
@@ -190,7 +190,7 @@ describe('buildQuoteFieldValues', () => {
     for (const tier of SOLAR_TIERS) {
       const v = buildQuoteFieldValues({ ...base, tier, nombre: null })
       expect(v.sistemaFinanciado).toBe(
-        `${tier.panels} paneles de 625 W con microinversores Hoymiles`,
+        `${tier.panels} paneles de 635 W con microinversores Hoymiles`,
       )
     }
   })
@@ -208,11 +208,11 @@ describe('buildQuoteFieldValues', () => {
     expect(v.gastoSin25Anios).toBe('$ 2,392,448')
     expect(v.gastoConBimestre).toBe('$ 65')
     expect(v.gastoCon12Meses).toBe('$ 390')
-    expect(v.gastoCon25Anios).toBe('$ 142,190')
-    expect(v.ahorro25Anios).toBe('$ 2,250,258')
-    expect(v.payback).toBe('El sistema se paga solo en 2 años 1 mes. A partir')
+    expect(v.gastoCon25Anios).toBe('$ 149,090')
+    expect(v.ahorro25Anios).toBe('$ 2,243,358')
+    expect(v.payback).toBe('El sistema se paga solo en 2 años 2 meses. A partir')
     expect(v.paybackNota).toContain('todo lo que produce tu techo')
-    expect(v.kwhGenerados).toBe('2,231 kWh')
+    expect(v.kwhGenerados).toBe('2,267 kWh')
   })
 
   it('blanks the static payback line too when there is no projection', () => {

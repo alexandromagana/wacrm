@@ -18,15 +18,16 @@ describe('buildPackageFieldValues', () => {
 
   it('prints the package and its price from the table', () => {
     expect(values.paneles).toBe('12')
-    expect(values.precio).toBe('$ 106,900')
-    expect(values.kwp).toBe('7.5 kWp')
+    expect(values.precio).toBe('$ 111,800')
+    expect(values.wattsPorPanel).toBe('635 W')
+    expect(values.kwp).toBe('7.62 kWp')
     expect(values.folio).toBe('GE-2026-TEST')
     expect(values.fecha).toBe('23 / 09 / 2026')
   })
 
   it('prints the same generation the full proposal would', () => {
-    // 159.375 kWh per panel per bimester, 12 panels.
-    expect(values.kwhGenerados).toBe('1,913 kWh')
+    // 161.925 kWh per panel per bimester, 12 panels.
+    expect(values.kwhGenerados).toBe('1,943 kWh')
   })
 
   it('names the largest bill the package was sized for', () => {
@@ -36,12 +37,12 @@ describe('buildPackageFieldValues', () => {
 
   it('carries the Nuvolt schedule with centavos', () => {
     // 20% surcharge, 10% down, the five PLANES rates.
-    expect(values.mensualidad12).toBe('$10,257.23')
-    expect(values.mensualidad24).toBe('$5,488.26')
-    expect(values.mensualidad36).toBe('$3,945.31')
-    expect(values.mensualidad48).toBe('$3,212.53')
-    expect(values.mensualidad60).toBe('$2,806.95')
-    expect(values.engancheFrase).toMatch(/^Enganche mínimo \$12,828\.00\. /)
+    expect(values.mensualidad12).toBe('$10,727.39')
+    expect(values.mensualidad24).toBe('$5,739.82')
+    expect(values.mensualidad36).toBe('$4,126.16')
+    expect(values.mensualidad48).toBe('$3,359.78')
+    expect(values.mensualidad60).toBe('$2,935.62')
+    expect(values.engancheFrase).toMatch(/^Enganche mínimo \$13,416\.00\. /)
   })
 
   it('says nothing that would need the bill', () => {
@@ -66,7 +67,7 @@ describe('renderPackagePdf', () => {
   it('draws the largest package without throwing', async () => {
     const { pageCount } = await renderPackagePdf(
       buildPackageFieldValues({
-        tier: tierForPanels(40)!,
+        tier: tierForPanels(32)!,
         folio: 'GE-2026-TEST',
         now: NOW,
       }),

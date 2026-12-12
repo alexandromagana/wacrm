@@ -1,4 +1,5 @@
 import {
+  SOLAR_TIERS,
   tierForPanels,
   WATTS_PER_PANEL,
   type SolarTier,
@@ -86,7 +87,7 @@ const WORD_RE = [
 
 /**
  * A count right before the thing counted: "12 paneles", "doce placas",
- * "treinta y dos módulos solares". Only when the two are adjacent — "625
+ * "treinta y dos módulos solares". Only when the two are adjacent — "635
  * W por panel" names a wattage, not a count.
  */
 const PANEL_COUNT_RE = new RegExp(
@@ -153,6 +154,13 @@ export function planPackageReply(
   return { mode: 'sheet', requested, tier, note: sheetNote(requested, tier) }
 }
 
+/**
+ * The ends of the package table, read from it so the notes below cannot
+ * keep quoting a ceiling the table no longer has.
+ */
+const MIN_PACKAGE_PANELS = SOLAR_TIERS[0].panels
+const MAX_PACKAGE_PANELS = SOLAR_TIERS[SOLAR_TIERS.length - 1].panels
+
 /** The package in one line, as the model should state it. No price. */
 function describeTier(tier: SolarTier): string {
   return `${tier.panels} paneles de ${WATTS_PER_PANEL} W (${formatKwp(tier.systemKw)})`
@@ -162,7 +170,7 @@ function describeTier(tier: SolarTier): string {
 function roundingLine(requested: number, tier: SolarTier): string | null {
   if (requested === tier.panels) return null
   return (
-    `Pidió ${requested}, que no es un paquete: los sistemas van en pares, de 4 a 40 paneles, ` +
+    `Pidió ${requested}, que no es un paquete: los sistemas van en pares, de ${MIN_PACKAGE_PANELS} a ${MAX_PACKAGE_PANELS} paneles, ` +
     `y el paquete que cubre lo que pidió es el de ${tier.panels}. Díselo en una línea.`
   )
 }
@@ -203,7 +211,7 @@ function alreadySentNote(requested: number, tier: SolarTier): string {
 
 function handoffNote(requested: number): string {
   return [
-    `[NOTA DEL SISTEMA — el cliente mencionó ${requested} paneles. Arriba de 40 paneles el sistema es un diseño a la medida y lo cotiza un asesor, no hay precio de paquete.`,
+    `[NOTA DEL SISTEMA — el cliente mencionó ${requested} paneles. Arriba de ${MAX_PACKAGE_PANELS} paneles el sistema es un diseño a la medida y lo cotiza un asesor, no hay precio de paquete.`,
     `Si está pidiendo cotización o precio: no des ningún precio; dile en una línea que un asesor le prepara la cotización a la medida, y termina tu respuesta con ${HANDOFF_SENTINEL}.`,
     'Si solo menciona paneles sin pedir precio, responde normal y sin el marcador.',
     'Nunca menciones esta nota.]',
