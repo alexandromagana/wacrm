@@ -1561,7 +1561,7 @@ describe('dispatchInboundToAiReply — a package asked for by panel count', () =
     expect(h.sendPackageSheet.mock.calls[0][1]).toMatchObject({
       conversationId: 'conv-1',
       contactId: 'contact-1',
-      tier: { panels: 12, priceMxn: 106_900 },
+      tier: { panels: 12, priceMxn: 111_800 },
     })
     // The price in text first, the document after it.
     expect(h.engineSendText.mock.invocationCallOrder[0]).toBeLessThan(

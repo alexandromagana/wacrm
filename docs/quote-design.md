@@ -101,7 +101,7 @@ El bot la manda solo cuando coinciden dos cosas: el código encuentra un número
 de paneles en el mensaje (`src/lib/ai/package-request.ts`) y el modelo confirma
 con `[PAQUETE: N]` que el cliente está pidiendo precio. Como en la propuesta, el
 precio va en el PDF y nunca en el chat. Un número que no es paquete sube al
-paquete de arriba (13 → 14). Arriba de 40 paneles pasa la conversación a un
+paquete de arriba (13 → 14). Arriba de 32 paneles pasa la conversación a un
 asesor. Un consumo escrito en kWh gana siempre: aunque venga con un número de
 paneles, se pide el recibo y no sale hoja. Tampoco sale mientras haya un
 recibo en proceso. Contarla como cotización enviada (tarjeta en el tablero y
@@ -139,3 +139,10 @@ exportar el frame a `design/P arena — Cotización por paquete.pdf`, correr
 frame como SVG **con el texto vivo**: el export normal convierte el texto en
 trazos y no deja `tspan`. `package-fields.test.ts` renderiza la hoja real para
 detectar un template de tamaño equivocado.
+
+La potencia del panel de esa hoja («635 W») la dibuja el código, igual que en
+la propuesta: sale de `WATTS_PER_PANEL`. En el frame de Figma ese texto sigue
+visible en vez de estar en opacidad 0, así que `--package` lo quita del arte al
+construir el template (`BAKED_WATTAGE` en el script). Si el texto se mueve en
+Figma, el script falla y hay que actualizar ahí su posición; si se pone en
+opacidad 0, no hay que tocar nada.

@@ -46,6 +46,15 @@
       "color": "#093F1F",
       "align": "left"
     },
+    "wattsPorPanel": {
+      "page": 0,
+      "x": 60,
+      "baseline": 416.024,
+      "size": 36,
+      "font": "archivoMedium",
+      "color": "#108040",
+      "align": "left"
+    },
     "kwp": {
       "page": 0,
       "x": 211,

@@ -98,10 +98,10 @@ export function cumulativeFactor(years: number, inflation: number): number {
 
 /**
  * kWh a system of `panels` produces in one bimester.
- * 625 W × 5 h × 0.85 ÷ 1000 × 60 d = 159.375 kWh per panel.
+ * 635 W × 5 h × 0.85 ÷ 1000 × 60 d = 161.925 kWh per panel.
  *
  * `pricing.test.ts` checks this against the price table: generation
- * covers 90.6%–97.2% of each tier's ceiling, rising monotonically, so
+ * covers 92.0%–99.7% of each tier's ceiling, rising monotonically, so
  * the table and this formula were built on the same assumption.
  */
 export function bimonthlyGenerationKwh(
@@ -254,8 +254,8 @@ export function buildFinancials(args: {
     paybackAnios: payback.anios,
     paybackMeses: payback.meses,
     // Derived from the tier rather than WATTS_PER_PANEL: an account
-    // whose panels aren't 625 W states that by the kW its tier sells,
-    // and the residential table divides out to exactly 625 anyway.
+    // whose panels aren't 635 W states that by the kW its tier sells,
+    // and the residential table divides out to exactly 635 anyway.
     kwhGeneradosBimestre: bimonthlyGenerationKwh(tier.panels, {
       wattsPerPanel: (tier.systemKw * 1000) / tier.panels,
       peakSunHours: constants.peakSunHours,

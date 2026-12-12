@@ -43,7 +43,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, basename } from 'node:path'
-import { PDFDocument } from 'pdf-lib'
+import { PDFArray, PDFDocument, PDFName, decodePDFRawStream } from 'pdf-lib'
 
 // AFTER RUNNING THIS, LOOK AT PAGES 2 AND 5. Every variable field in the design
 // must sit at opacity 0 in Figma so the renderer can draw over it, and a
@@ -127,10 +127,100 @@ async function writeTemplate(out, title) {
   }
 }
 
-// The package sheet has no photo to flatten: its one page goes across as-is.
+// The one figure on the package sheet that the Figma frame draws as live
+// art instead of leaving at opacity 0: the panel wattage, first in the row
+// of system data. Baked in, it kept saying the old panel after the table
+// moved to a new one, beside a kWp computed from the new one. So the build
+// takes that one text out and the renderer draws `wattsPorPanel` in its
+// place (src/lib/quotes/package-template.json), like its neighbours.
+//
+// Figma's exporter writes a visible text twice: its glyphs as filled
+// outlines, which is what anyone sees, and the same string as a text span
+// that carries no ink, for copy-paste. Both go, or the old wattage is still
+// what a search or a copied line finds.
+//
+// Found by where they sit, in the frame's own units, because neither holds
+// characters: the outlines are paths and the span is subset-font codes.
+// Hiding the layer in Figma is fine: its outlines stop being exported and
+// its span stays, so there is one thing to blank instead of two. Moving or
+// deleting the layer is not, and then this throws rather than ship a sheet
+// with two wattages: update the position below, or drop the step if the
+// layer is gone.
+const BAKED_WATTAGE = { x: 60, baseline: 416, size: 36 }
+
+// A span as the exporter writes it: a `cm` that places it, then a
+// marked-content block holding a single BT ... TJ ... ET.
+const TEXT_SPAN = new RegExp(
+  String.raw`([\d.-]+) ([\d.-]+) cm\n/Span << /MCID \d+ >> BDC\nq\nBT\n` +
+    String.raw`([\d.]+) [\d.-]+ [\d.-]+ [\d.]+ [\d.-]+ ([\d.-]+) Tm\n` +
+    String.raw`/F\d+ [\d.]+ Tf\n(\[[^\n]*\] TJ)\nET`,
+  'g',
+)
+
+// The outlines of one text: its own q ... Q holding a placement, a fill
+// colour and nothing but path segments.
+const TEXT_OUTLINES = new RegExp(
+  String.raw`q\n[\d.-]+ [\d.-]+ [\d.-]+ [\d.-]+ ([\d.-]+) ([\d.-]+) cm\n` +
+    String.raw`[\d.]+ [\d.]+ [\d.]+ scn\n(?:(?:[\d.-]+ )+[mlc]\n|h\n)+f\nn\nQ\n`,
+  'g',
+)
+
+function blankBakedText(doc, page, { x, baseline, size }) {
+  const baselineY = page.getSize().height - baseline
+  const contents = page.node.get(PDFName.of('Contents'))
+  const refs = contents instanceof PDFArray ? contents.asArray() : [contents]
+  let outlines = 0
+  let spans = 0
+  for (const ref of refs) {
+    // latin1 both ways: one char per byte, so everything outside the two
+    // blocks goes back exactly as it came.
+    const before = Buffer.from(
+      decodePDFRawStream(doc.context.lookup(ref)).decode(),
+    ).toString('latin1')
+    const after = before
+      // The outlines hang from the top of the line box, so their origin
+      // sits above the baseline by less than the type size.
+      .replace(TEXT_OUTLINES, (block, cmX, cmY) => {
+        const rise = Number(cmY) - baselineY
+        if (Math.abs(Number(cmX) - x) >= 0.5 || rise < 0 || rise >= size) {
+          return block
+        }
+        outlines += 1
+        return ''
+      })
+      .replace(TEXT_SPAN, (span, cmX, cmY, tmSize, tmY, tj) => {
+        const here =
+          Math.abs(Number(cmX) - x) < 0.5 &&
+          Math.abs(Number(cmY) + Number(tmY) - baselineY) < 0.5 &&
+          Math.abs(Number(tmSize) - size) < 0.01
+        if (!here) return span
+        spans += 1
+        return span.replace(tj, '[] TJ')
+      })
+    if (after !== before) {
+      doc.context.assign(ref, doc.context.flateStream(Buffer.from(after, 'latin1')))
+    }
+  }
+  if (spans !== 1 || outlines > 1) {
+    throw new Error(
+      `the baked panel wattage should be one text at x=${x}, ` +
+        `baseline=${baseline}, size=${size}; found ${spans} span(s) and ` +
+        `${outlines} set(s) of outlines there. The frame changed: see ` +
+        'BAKED_WATTAGE in this script.',
+    )
+  }
+  console.log(
+    `  baked wattage: blanked the text span` +
+      (outlines ? ' and removed its outlines' : ' (no outlines: the layer is hidden)'),
+  )
+}
+
+// The package sheet has no photo to flatten: its one page goes across as-is,
+// minus the baked wattage.
 if (PACKAGE) {
   const out = await PDFDocument.create()
   for (const p of await out.copyPages(src, [0])) out.addPage(p)
+  blankBakedText(out, out.getPages()[0], BAKED_WATTAGE)
   await writeTemplate(out, 'Cotización — Gama Energía')
   process.exit(0)
 }

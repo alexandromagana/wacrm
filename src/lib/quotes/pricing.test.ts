@@ -35,7 +35,7 @@ describe('SOLAR_TIERS — table invariants', () => {
   })
 
   it('divides out to exactly WATTS_PER_PANEL in every tier', () => {
-    // The proposal prints "625 W por panel" as a fact. If a new tier
+    // The proposal prints "635 W por panel" as a fact. If a new tier
     // ever breaks the ratio, that line becomes a lie — fail here first.
     for (const t of SOLAR_TIERS) {
       expect((t.systemKw * 1000) / t.panels).toBe(WATTS_PER_PANEL)
@@ -68,7 +68,7 @@ describe('lookupSolarTier', () => {
   })
 
   it('returns the top tier at the cap and null just past it', () => {
-    expect(lookupSolarTier(MAX_QUOTABLE_KWH)?.panels).toBe(40)
+    expect(lookupSolarTier(MAX_QUOTABLE_KWH)?.panels).toBe(32)
     expect(lookupSolarTier(MAX_QUOTABLE_KWH + 1)).toBeNull()
   })
 
@@ -90,8 +90,8 @@ describe('resolveQuote', () => {
     expect(res.kind).toBe('ok')
     if (res.kind !== 'ok') return
     expect(res.tier.panels).toBe(10)
-    expect(res.tier.systemKw).toBe(6.25)
-    expect(res.tier.priceMxn).toBe(95_000)
+    expect(res.tier.systemKw).toBe(6.35)
+    expect(res.tier.priceMxn).toBe(98_800)
   })
 
   it('withholds the PDF when only one period was legible', () => {
@@ -390,7 +390,7 @@ describe('tierForPanels — a package asked for by count', () => {
   it('returns the package itself for a package count', () => {
     expect(tierForPanels(12)?.panels).toBe(12)
     expect(tierForPanels(4)?.panels).toBe(4)
-    expect(tierForPanels(40)?.panels).toBe(40)
+    expect(tierForPanels(32)?.panels).toBe(32)
   })
 
   it('rounds an odd or in-between count UP to the next package', () => {
@@ -398,7 +398,7 @@ describe('tierForPanels — a package asked for by count', () => {
     // a bait price.
     expect(tierForPanels(13)?.panels).toBe(14)
     expect(tierForPanels(5)?.panels).toBe(6)
-    expect(tierForPanels(39)?.panels).toBe(40)
+    expect(tierForPanels(31)?.panels).toBe(32)
   })
 
   it('gives the smallest package to a request under it', () => {
@@ -407,7 +407,7 @@ describe('tierForPanels — a package asked for by count', () => {
   })
 
   it('returns null past the table — a person quotes those', () => {
-    expect(tierForPanels(41)).toBeNull()
+    expect(tierForPanels(33)).toBeNull()
     expect(tierForPanels(100)).toBeNull()
   })
 

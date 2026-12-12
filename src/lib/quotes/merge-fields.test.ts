@@ -57,8 +57,8 @@ describe('buildQuoteMergeFields', () => {
     // The annex is priced off the tier, so unlike the savings tags it
     // never blanks — a hand-built template can rely on that.
     const fields = buildQuoteMergeFields({ ...input, financials: null })
-    expect(fields.enganche).toBe('$15,240.00')
-    expect(fields.mensualidad60).toBe('$3,334.74')
+    expect(fields.enganche).toBe('$16,068.00')
+    expect(fields.mensualidad60).toBe('$3,515.91')
     expect(fields.gastoSin25Anios).toBe('')
   })
 
@@ -86,7 +86,7 @@ describe('buildQuoteMergeFields', () => {
     expect(fields.ahorro25Anios).toBe('')
     expect(fields.payback).toBe('')
     // The system itself is still known — only the projection is missing.
-    expect(fields.precio).toBe('$ 127,000')
+    expect(fields.precio).toBe('$ 133,900')
     expect(fields.paneles).toBe('14')
   })
 
