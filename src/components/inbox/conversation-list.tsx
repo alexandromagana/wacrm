@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback, useMemo, useRef, memo } from "react";
 import { createClient } from "@/lib/supabase/client";
 import {
   CONVERSATION_SELECT,
+  byLatestMessage,
   matchesContactFilters,
   normalizeConversations,
 } from "@/lib/inbox/conversations";
@@ -257,7 +258,7 @@ export function ConversationList({
       });
     }
 
-    return result;
+    return [...result].sort(byLatestMessage);
   }, [conversations, filter, search, selectedTagIds, selectedCompany]);
 
   /**
@@ -285,7 +286,7 @@ export function ConversationList({
       else needsTemplate.push(conv);
     }
 
-    // Both groups keep the query's order: newest message first. This
+    // Both groups keep `filtered`'s order: newest message first. This
     // used to sort the open-window group by the window closing soonest,
     // which buried a conversation that just came in at the bottom of the
     // list — surprising when you glance at the inbox after a new reply.

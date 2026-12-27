@@ -165,6 +165,10 @@ const STATUS_OPTIONS: { label: string; value: ConversationStatus; color: string 
   { value: "closed", label: conversationStatusConfig.closed.labelKey, color: conversationStatusConfig.closed.textColor },
 ];
 
+/** How close to the end still counts as reading the end: about one
+ *  bubble, so a tall last message doesn't switch following off. */
+const NEAR_BOTTOM_PX = 120;
+
 /**
  * WhatsApp-style doodle background applied to the chat area (both the
  * active thread and the empty state). The SVG tile lives at
@@ -201,6 +205,9 @@ export function MessageThread({
   const { getPresence, getRow, now } = usePresence();
   const [loading, setLoading] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
+  // Whether the agent is reading the end of the thread, as of the last
+  // scroll. A ref: it decides what an effect does, never what renders.
+  const atBottomRef = useRef(true);
   const [templateModalOpen, setTemplateModalOpen] = useState(false);
   const [pendingRiskyTemplate, setPendingRiskyTemplate] = useState<{
     template: MessageTemplate;
@@ -529,13 +536,28 @@ export function MessageThread({
       });
   }, [conversationId, hasUnread]);
 
-  // Auto-scroll to bottom on new messages
+  // Follow the conversation as it grows, without yanking the agent away
+  // from something they scrolled up to read. Keyed on the last message
+  // rather than the array: every sent → delivered → read tick replaces
+  // the array, and each one used to jump the thread to the bottom.
+  const lastMessage = messages[messages.length - 1];
+  const lastMessageId = lastMessage?.id;
+  const lastIsOurs = lastMessage?.sender_type === "agent";
   useEffect(() => {
-    if (scrollRef.current) {
-      const el = scrollRef.current;
-      el.scrollTop = el.scrollHeight;
-    }
-  }, [messages]);
+    atBottomRef.current = true;
+  }, [conversationId]);
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || !lastMessageId) return;
+    if (atBottomRef.current || lastIsOurs) el.scrollTop = el.scrollHeight;
+  }, [conversationId, lastMessageId, lastIsOurs]);
+
+  const handleThreadScroll = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    atBottomRef.current =
+      el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX;
+  }, []);
 
   const handleSend = useCallback(
     async (text: string, replyToId?: string) => {
@@ -1173,7 +1195,11 @@ export function MessageThread({
       </div>
 
       {/* Messages Area */}
-      <div ref={scrollRef} className="flex-1 overflow-y-auto px-4 py-4">
+      <div
+        ref={scrollRef}
+        onScroll={handleThreadScroll}
+        className="flex-1 overflow-y-auto px-4 py-4"
+      >
         {loading ? (
           <div className="flex items-center justify-center py-12">
             <div className="h-5 w-5 animate-spin rounded-full border-2 border-primary border-t-transparent" />
@@ -1276,7 +1302,11 @@ export function MessageThread({
       />
 
       {/* Composer */}
+      {/* Keyed by conversation: without it the text, attachment or voice
+          note staged for one customer stayed in the box when the agent
+          opened another, one Enter away from the wrong person. */}
       <MessageComposer
+        key={conversation.id}
         conversationId={conversation.id}
         sessionExpired={sessionInfo.expired}
         onSend={handleSend}

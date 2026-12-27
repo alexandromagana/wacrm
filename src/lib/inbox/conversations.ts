@@ -69,3 +69,16 @@ export function matchesContactFilters(
 
   return true;
 }
+
+/**
+ * Newest message first, the order the Inbox query asks for.
+ *
+ * Realtime patches rows in place, so without re-sorting on the client a
+ * customer who just wrote stayed wherever their row was when the page
+ * loaded. A thread with no messages yet counts from when it was opened.
+ */
+export function byLatestMessage(a: Conversation, b: Conversation): number {
+  const at = (c: Conversation) =>
+    new Date(c.last_message_at ?? c.created_at).getTime();
+  return at(b) - at(a);
+}
