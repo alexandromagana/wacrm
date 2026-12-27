@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
+import { requireRole, toErrorResponse } from '@/lib/auth/account'
 import { createClient as createAdminClient } from '@supabase/supabase-js'
 import {
   registerPhoneNumber,
@@ -164,6 +165,14 @@ export async function GET() {
  * Verifies credentials with Meta first, then encrypts and stores.
  */
 export async function POST(request: Request) {
+  // Meta is called with the account's own token, so row level security
+  // never gets a say here: enforce the role the policies ask for.
+  try {
+    await requireRole('admin')
+  } catch (err) {
+    return toErrorResponse(err)
+  }
+
   try {
     const supabase = await createClient()
 
@@ -439,6 +448,14 @@ export async function POST(request: Request) {
  * encrypted token (mismatched ENCRYPTION_KEY across environments).
  */
 export async function DELETE() {
+  // Meta is called with the account's own token, so row level security
+  // never gets a say here: enforce the role the policies ask for.
+  try {
+    await requireRole('admin')
+  } catch (err) {
+    return toErrorResponse(err)
+  }
+
   try {
     const supabase = await createClient()
 

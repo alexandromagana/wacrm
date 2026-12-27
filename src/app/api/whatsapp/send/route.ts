@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
+import { requireRole, toErrorResponse } from '@/lib/auth/account'
 import {
   checkRateLimit,
   rateLimitResponse,
@@ -22,6 +23,14 @@ import { checkTemplateSendRisk } from '@/lib/whatsapp/template-send-risk'
 // conversation, delegate, then map `SendMessageError` back onto the
 // dashboard's internal `{ error }` shape.
 export async function POST(request: Request) {
+  // Meta is called with the account's own token, so row level security
+  // never gets a say here: enforce the role the policies ask for.
+  try {
+    await requireRole('agent')
+  } catch (err) {
+    return toErrorResponse(err)
+  }
+
   try {
     const supabase = await createClient()
 

@@ -35,7 +35,12 @@ function makeSupabaseMock() {
     const selectResult = () => {
       switch (table) {
         case 'profiles':
-          return { data: { account_id: 'acct-1' }, error: null }
+          return {
+            data: { account_id: 'acct-1', account_role: 'agent' },
+            error: null,
+          }
+        case 'accounts':
+          return { data: { id: 'acct-1', name: 'Gama' }, error: null }
         case 'contacts':
           return { data: contactRow, error: null }
         case 'conversations':
