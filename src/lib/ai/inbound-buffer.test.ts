@@ -15,11 +15,10 @@ interface Recorded {
 
 /**
  * Fake matching the three query chains in resolveInboundBurst. The
- * newest-message query selects 'message_id' and ends in maybeSingle();
- * the media query selects 'media_url, created_at' and is awaited
- * directly (then); the human-took-it-over probe selects 'id' and ends in
- * maybeSingle(). The two maybeSingle chains are told apart by the
- * columns they asked for.
+ * newest-message query selects 'message_id, …' and the media query
+ * 'media_url, created_at'; both are awaited directly (then) and told
+ * apart by the columns they asked for. The human-took-it-over probe
+ * selects 'id' and ends in maybeSingle().
  */
 function fakeDb(args: {
   newest: { message_id: string } | null
@@ -53,17 +52,20 @@ function fakeDb(args: {
       order: () => chain,
       limit: () => chain,
       maybeSingle: () =>
-        Promise.resolve(
-          selected.current.includes('message_id')
-            ? { data: args.newest, error: null }
-            : { data: args.answered ? { id: 'msg-1' } : null, error: null },
-        ),
+        Promise.resolve({
+          data: args.answered ? { id: 'msg-1' } : null,
+          error: null,
+        }),
       then: (
         onF: (v: unknown) => unknown,
         onR?: (e: unknown) => unknown,
       ) =>
         Promise.resolve({
-          data: selected.current.includes('media_url') ? args.media : null,
+          data: selected.current.includes('media_url')
+            ? args.media
+            : args.newest
+              ? [{ created_at: '', ai_receipt_read_at: null, ...args.newest }]
+              : [],
           error: null,
         }).then(onF, onR),
     }

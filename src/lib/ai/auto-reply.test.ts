@@ -1688,3 +1688,145 @@ describe('dispatchInboundToAiReply — a package asked for by panel count', () =
     expect(h.sendPackageSheet).not.toHaveBeenCalled()
   })
 })
+
+describe('dispatchInboundToAiReply — a quote that never reached the customer', () => {
+  const BILL_ARGS = {
+    ...ARGS,
+    receiptMediaIds: ['media-1'],
+    accessToken: 'tok',
+  }
+  const BILL = {
+    promedio_bimestral_kwh: 1000,
+    cantidad_periodos_usados: 6,
+    incluye_periodo_actual: true,
+    periodos_promediados_kwh: [1000, 1000, 1000, 1000, 1000, 1000],
+    historial_bimestres_kwh: [1000, 1000, 1000, 1000, 1000],
+    historial_bimestres_periodo: [null, null, null, null, null],
+    historial_bimestres_importe_mxn: [4000, 4000, 4000, 4000, 4000],
+    consumo_periodo_actual_kwh: 1000,
+    periodo_actual: '22 MAY 26 - 22 JUL 26',
+    tarifa: '1D',
+    numero_servicio: '782990401509',
+    costo_periodo_mxn: 4000,
+    advertencias: '',
+  }
+
+  it('hands the thread to a person when the proposal PDF fails to send', async () => {
+    // The reply above it already said the document was on its way.
+    mockBills(BILL)
+    h.sendQuoteProposal.mockResolvedValue({
+      kind: 'failed',
+      error: 'storage down',
+    })
+    await dispatchInboundToAiReply(BILL_ARGS)
+
+    expect(h.engineSendText).toHaveBeenCalledTimes(1)
+    expect(h.state.updatePayload).toMatchObject({ ai_autoreply_disabled: true })
+    expect(h.state.updatePayload?.ai_handoff_summary).toContain(
+      'the PDF failed to send',
+    )
+  })
+
+  it('hands the thread to a person when the package sheet fails to send', async () => {
+    h.buildConversationContext.mockResolvedValue([
+      { role: 'user', content: 'Quiero cotización de 12 paneles' },
+    ])
+    h.generateReply.mockResolvedValue({
+      text: 'Te llega tu cotización.',
+      handoff: false,
+      leadStatus: null,
+      packagePanels: 12,
+    })
+    h.sendPackageSheet.mockResolvedValue({ kind: 'failed', error: 'meta 500' })
+    await dispatchInboundToAiReply(ARGS)
+
+    expect(h.state.updatePayload?.ai_handoff_summary).toContain(
+      'the PDF failed to send',
+    )
+  })
+
+  it('hands a bill it read to a person when the reply never got written', async () => {
+    // The media is already stamped as read, so no later turn opens it
+    // again: without this the customer's bill was simply gone.
+    mockBills(BILL)
+    h.generateReply.mockRejectedValue(new Error('provider timeout'))
+    await dispatchInboundToAiReply(BILL_ARGS)
+
+    expect(h.engineSendText).not.toHaveBeenCalled()
+    expect(h.state.updatePayload).toMatchObject({ ai_autoreply_disabled: true })
+    expect(h.state.updatePayload?.ai_handoff_summary).toContain(
+      'the bill was read',
+    )
+  })
+
+  it('leaves an ordinary failed turn with the bot still on', async () => {
+    h.generateReply.mockRejectedValue(new Error('provider timeout'))
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.state.updatePayload).toBeNull()
+  })
+
+  it('hands a consumption past the price table to a person', async () => {
+    // Above the last package there is no document to send, and nothing
+    // but the model's own [[HANDOFF]] used to bring anyone in.
+    mockBills({
+      ...BILL,
+      promedio_bimestral_kwh: 9000,
+      periodos_promediados_kwh: [9000, 9000, 9000, 9000, 9000, 9000],
+      consumo_periodo_actual_kwh: 9000,
+      historial_bimestres_kwh: [9000, 9000, 9000, 9000, 9000],
+    })
+    await dispatchInboundToAiReply(BILL_ARGS)
+
+    expect(h.engineSendText).toHaveBeenCalledTimes(1)
+    expect(h.state.updatePayload).toMatchObject({ ai_autoreply_disabled: true })
+    expect(h.state.updatePayload?.ai_handoff_summary).toContain(
+      'larger than any standard package',
+    )
+  })
+
+  it('asks for the bill again when the photo carried no consumption at all', async () => {
+    // A roof, a blurry page: the reader answers with every field null.
+    mockBills({
+      ...BILL,
+      promedio_bimestral_kwh: null,
+      cantidad_periodos_usados: 0,
+      incluye_periodo_actual: false,
+      periodos_promediados_kwh: [],
+      historial_bimestres_kwh: [],
+      historial_bimestres_periodo: [],
+      historial_bimestres_importe_mxn: [],
+      consumo_periodo_actual_kwh: null,
+      periodo_actual: null,
+      tarifa: null,
+      numero_servicio: null,
+      costo_periodo_mxn: null,
+    })
+    await dispatchInboundToAiReply(BILL_ARGS)
+
+    const notes = (
+      h.generateReply.mock.calls[0][0].messages as { content: string }[]
+    ).map((m) => m.content)
+    expect(notes.some((n) => n.includes('no la pudo procesar'))).toBe(true)
+    // Nothing was stored as a meter: the good photo that follows is the
+    // first bill, not the second.
+    expect(h.state.updatePayload).toBeNull()
+  })
+})
+
+describe('dispatchInboundToAiReply — a message that arrives a day late', () => {
+  // Meta redelivers for days after an outage. By then the 24-hour window
+  // is closed: it refuses the free-text reply, and the turn was paid for.
+  const hoursAgo = (n: number) =>
+    new Date(Date.now() - n * 60 * 60_000).toISOString()
+
+  it('does not answer once the reply window has closed', async () => {
+    await dispatchInboundToAiReply({ ...ARGS, customerMessageAt: hoursAgo(30) })
+    expect(h.generateReply).not.toHaveBeenCalled()
+    expect(h.engineSendText).not.toHaveBeenCalled()
+  })
+
+  it('still answers a message delayed by a few hours', async () => {
+    await dispatchInboundToAiReply({ ...ARGS, customerMessageAt: hoursAgo(5) })
+    expect(h.engineSendText).toHaveBeenCalledTimes(1)
+  })
+})

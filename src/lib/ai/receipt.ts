@@ -792,6 +792,11 @@ export function formatReceiptNote(
       )
     }
   }
+  if (!pending && quote.kind === 'above_table') {
+    lines.push(
+      `consumo_fuera_de_tabla: ${quote.kwh} kWh por bimestre pide un sistema más grande que cualquier paquete estándar. Dile que un compañero le prepara su propuesta a la medida y que lo contacta por aquí; no le pidas otro recibo.`,
+    )
+  }
   if (r.ciudad) {
     lines.push(
       `ciudad_detectada: ${r.ciudad} (ya se guardó en el contacto — no la vuelvas a preguntar salvo que el cliente la corrija)`,

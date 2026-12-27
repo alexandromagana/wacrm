@@ -48,6 +48,10 @@ const FRESH_MEDIA_WINDOW_MS = 90_000
  */
 const MAX_BURST_MEDIA = 6
 
+/** How many of the newest rows to look through for one that is not a
+ *  sticker. Past this many in a row, the last one stands. */
+const NEWEST_LOOKBACK = 10
+
 /** What the webhook stores in `messages.media_url` for inbound media —
  *  the id is the last segment. Kept here because this module is the one
  *  that converts between the two, in both directions. */
@@ -104,6 +108,22 @@ export async function markReceiptMediaRead(
 }
 
 /**
+ * Whether a row is a sticker. The webhook stores those as images and
+ * stamps them read at the very moment they were sent, which no turn can
+ * do to a photo: reading one takes at least the debounce.
+ */
+function isSticker(row: {
+  created_at: string
+  ai_receipt_read_at: string | null
+}): boolean {
+  return (
+    row.ai_receipt_read_at != null &&
+    new Date(row.ai_receipt_read_at).getTime() ===
+      new Date(row.created_at).getTime()
+  )
+}
+
+/**
  * Decide whether this delivery owns the burst's reply, and which
  * receipt media the reply should read. Runs AFTER the debounce sleep.
  *
@@ -118,20 +138,23 @@ export async function resolveInboundBurst(
 ): Promise<BurstResolution> {
   const { conversationId, metaMessageId } = args
 
-  const { data: newest, error: newestErr } = await db
+  const { data: latest, error: newestErr } = await db
     .from('messages')
-    .select('message_id')
+    .select('message_id, created_at, ai_receipt_read_at')
     .eq('conversation_id', conversationId)
     .eq('sender_type', 'customer')
     .in('content_type', ['text', 'image', 'document'])
     .order('created_at', { ascending: false })
-    .limit(1)
-    .maybeSingle()
+    .limit(NEWEST_LOOKBACK)
   if (newestErr) {
     // Fail open: better an occasional double-reply than a silent bot.
     console.error('[inbound-buffer] newest lookup failed:', newestErr)
     return { superseded: false, receiptMediaIds: [] }
   }
+  // A sticker never dispatches a reply of its own, so letting it win the
+  // claim meant nobody answered: "¿cuánto cuesta?" and a thumbs-up
+  // sticker right behind it was met with silence.
+  const newest = (latest ?? []).find((row) => !isSticker(row))
   if (newest && newest.message_id !== metaMessageId) {
     return { superseded: true, receiptMediaIds: [] }
   }

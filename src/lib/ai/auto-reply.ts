@@ -31,6 +31,8 @@ import {
   saveMeterState,
   type MeterState,
 } from './meters'
+import { resolveQuote } from '@/lib/quotes/pricing'
+import { getWhatsAppSessionInfo } from '@/lib/whatsapp/session-window'
 import { sendQuoteProposal } from './quote-pdf'
 import { readSentPackagePanels, sendPackageSheet } from './package-pdf'
 import {
@@ -70,6 +72,9 @@ interface DispatchArgs {
   receiptMediaIds?: string[]
   /** Decrypted Meta access token — required to download receiptMediaIds. */
   accessToken?: string
+  /** When the customer sent this message, by Meta's clock. Usually a few
+   *  seconds ago; days ago when Meta redelivers after an outage. */
+  customerMessageAt?: string
 }
 
 /**
@@ -200,6 +205,7 @@ export async function dispatchInboundToAiReply(
     configOwnerUserId,
     receiptMediaIds,
     accessToken,
+    customerMessageAt,
   } = args
 
   // Drives the `unanswered` notification below. Only flipped on once we
@@ -208,6 +214,11 @@ export async function dispatchInboundToAiReply(
   // isn't "unanswered", it's just not the assistant's job.
   let assistantWasExpectedToReply = false
   let assistantHandled = false
+  // Armed while this turn holds a bill it has read and not yet answered.
+  // The media is stamped as read by then, so no later turn opens it
+  // again: if anything below throws, a person is the only way that
+  // customer gets their quote.
+  let rescueReadBill: (() => Promise<void>) | null = null
   const db = supabaseAdmin()
 
   try {
@@ -266,6 +277,20 @@ export async function dispatchInboundToAiReply(
     assistantWasExpectedToReply = true
 
     if (conv.ai_autoreply_disabled) return // handed off / turned off here
+
+    // Past 24 hours WhatsApp refuses free text, so a reply written now
+    // would cost a model call and never arrive. Returning here leaves the
+    // message to the `unanswered` push: a person can still send a
+    // template.
+    if (
+      customerMessageAt &&
+      getWhatsAppSessionInfo(customerMessageAt).windowExpired
+    ) {
+      console.warn(
+        `[ai auto-reply] message on ${conversationId} arrived past the 24h window — leaving it to a person.`,
+      )
+      return
+    }
 
     // Whether this turn carries a bill no turn has opened yet. Read
     // before the cap check, because an unread bill changes what that
@@ -393,7 +418,6 @@ export async function dispatchInboundToAiReply(
     // single-receipt customer parses to an empty batch and never writes
     // the column back.
     let meterState: MeterState = parseMeterState(conv.ai_meter_state)
-    const hadOpenBatch = meterState.readings.length > 0
 
     if (hasReceipt) {
       const receiptLimit = checkRateLimit(`ai-receipt:${conversationId}`, {
@@ -440,11 +464,13 @@ export async function dispatchInboundToAiReply(
             readings.map((r) => r.extraction),
             readings.flatMap((r) => r.mediaIds),
           )
-        } else if (!hadOpenBatch) {
-          // Nothing readable and nothing held from before. (With a batch
-          // open this is just a burst re-reporting bills we already
-          // read, which is not a failure and must not make the bot ask
-          // for a resend of a receipt it is holding.)
+        }
+        if (disputed.length === 0 && meterState.readings.length === 0) {
+          // Nothing readable, or a photo with no consumption on it, and
+          // nothing held from before. (With a batch open this is just a
+          // burst re-reporting bills we already read, which is not a
+          // failure and must not make the bot ask for a resend of a
+          // receipt it is holding.)
           messages.push({
             role: 'user',
             content:
@@ -455,6 +481,24 @@ export async function dispatchInboundToAiReply(
         // Vision throttled and no text to reply to — stay silent rather
         // than answering an image we never looked at.
         return
+      }
+    }
+
+    if (hasReceipt && meterState.readings.length > 0) {
+      rescueReadBill = async () => {
+        await saveMeterState(db, conversationId, meterState)
+        await performHandoff(db, {
+          accountId,
+          conversationId,
+          contactId,
+          handoffAgentId: config.handoffAgentId,
+          alreadyAssigned: conv.assigned_agent_id,
+          summary: buildHandoffSummary({
+            messages,
+            replyCount: conv.ai_reply_count ?? 0,
+            reason: 'quote_reply_failed',
+          }),
+        })
       }
     }
 
@@ -923,6 +967,19 @@ export async function dispatchInboundToAiReply(
       aiGenerated: true,
     })
     assistantHandled = true
+    rescueReadBill = null
+
+    // Past the last package there is no document to send and no price to
+    // give. The note told the customer a person prepares that one, so one
+    // has to be told.
+    const aboveTable =
+      receiptExtraction != null &&
+      resolveQuote(
+        receiptExtraction.promedio_bimestral_kwh,
+        receiptExtraction.cantidad_periodos_usados,
+      ).kind === 'above_table'
+    // A document that was promised in the reply above and never left.
+    let sendFailed = false
 
     // The branded proposal, after the reply rather than before it: the
     // text states the numbers and gives the document context, and if
@@ -975,6 +1032,8 @@ export async function dispatchInboundToAiReply(
           meterState = parkQuote(meterState, { reason: 'missing_amount' })
           await saveMeterState(db, conversationId, meterState)
         }
+      } else {
+        sendFailed = true
       }
     }
 
@@ -993,6 +1052,8 @@ export async function dispatchInboundToAiReply(
         console.log(
           `[ai auto-reply] package sheet ${outcome.folio} sent (${outcome.panels} panels) on ${conversationId}`,
         )
+      } else {
+        sendFailed = true
       }
     }
 
@@ -1018,6 +1079,8 @@ export async function dispatchInboundToAiReply(
       meterStillStalled ||
       holdHandoff ||
       capExempt ||
+      sendFailed ||
+      aboveTable ||
       disputedReading != null
     ) {
       await performHandoff(db, {
@@ -1032,19 +1095,31 @@ export async function dispatchInboundToAiReply(
           reason:
             disputedReading != null
               ? 'quote_disputed_reading'
-              : meterStillStalled
-                ? 'meter_gate'
-                : holdHandoff
-                  ? holdHandoffReason(stalledHold)
-                  : handoff
-                    ? 'model_requested'
-                    : 'cap_reached',
+              : sendFailed
+                ? 'quote_send_failed'
+                : aboveTable
+                  ? 'quote_above_table'
+                  : meterStillStalled
+                    ? 'meter_gate'
+                    : holdHandoff
+                      ? holdHandoffReason(stalledHold)
+                      : handoff
+                        ? 'model_requested'
+                        : 'cap_reached',
           detail: disputedReading,
         }),
       })
     }
   } catch (err) {
     console.error('[ai auto-reply] dispatch failed:', err)
+    if (rescueReadBill) {
+      try {
+        await rescueReadBill()
+        assistantHandled = true
+      } catch (rescueErr) {
+        console.error('[ai auto-reply] bill rescue failed:', rescueErr)
+      }
+    }
   } finally {
     // `finally` rather than a call per exit: this function has a dozen
     // early returns (cap reached, rate limited, provider error) and
