@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
+import { requireRole, toErrorResponse } from '@/lib/auth/account';
 import { sendReactionMessage } from '@/lib/whatsapp/meta-api';
 import { decrypt } from '@/lib/whatsapp/encryption';
 import { sanitizePhoneForMeta } from '@/lib/whatsapp/phone-utils';
@@ -19,6 +20,14 @@ import {
  * webhook — this route only writes `actor_type = 'agent'` rows.
  */
 export async function POST(request: Request) {
+  // Meta is called with the account's own token, so row level security
+  // never gets a say here: enforce the role the policies ask for.
+  try {
+    await requireRole('agent');
+  } catch (err) {
+    return toErrorResponse(err);
+  }
+
   try {
     const supabase = await createClient();
 

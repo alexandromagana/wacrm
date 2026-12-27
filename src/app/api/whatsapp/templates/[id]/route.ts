@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
+import { requireRole, toErrorResponse } from '@/lib/auth/account'
 import { decrypt } from '@/lib/whatsapp/encryption'
 import {
   deleteMessageTemplate,
@@ -48,6 +49,14 @@ export async function PATCH(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
+  // Meta is called with the account's own token, so row level security
+  // never gets a say here: enforce the role the policies ask for.
+  try {
+    await requireRole('admin')
+  } catch (err) {
+    return toErrorResponse(err)
+  }
+
   try {
     const { id } = await context.params
     if (!UUID_RE.test(id)) {
@@ -234,6 +243,14 @@ export async function DELETE(
   _request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
+  // Meta is called with the account's own token, so row level security
+  // never gets a say here: enforce the role the policies ask for.
+  try {
+    await requireRole('admin')
+  } catch (err) {
+    return toErrorResponse(err)
+  }
+
   try {
     const { id } = await context.params
     if (!UUID_RE.test(id)) {

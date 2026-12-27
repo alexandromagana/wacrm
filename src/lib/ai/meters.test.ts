@@ -747,3 +747,62 @@ describe('formatMeterGateNote', () => {
     expect(note).not.toContain('proyeccion_si_confirma_que_son_todos')
   })
 })
+
+describe('mergeReadings — a photo with no consumption on it', () => {
+  /** What the reader returns for a roof, or a page too blurry to read. */
+  const nothing = (overrides: RawReceiptValues = {}) =>
+    buildExtraction({
+      consumo_periodo_actual_kwh: null,
+      historial_bimestres_kwh: [],
+      ...overrides,
+    })
+
+  it('does not count it as a meter', () => {
+    expect(mergeReadings(emptyMeterState(), [nothing()]).readings).toEqual([])
+  })
+
+  it('leaves the good bill already in hand alone', () => {
+    const good = bill()
+    const state = mergeReadings(stateWith([good], { askedCount: 1 }), [
+      nothing({ numero_servicio: '782990401509' }),
+    ])
+    expect(state.readings).toEqual([good])
+    // Nothing was learned, so a question already asked stays asked.
+    expect(state.askedCount).toBe(1)
+  })
+})
+
+describe('mergeReadings — more meters than the batch can hold', () => {
+  const meter = (i: number) =>
+    bill({ numero_servicio: `78200000000${i}`, consumo_periodo_actual_kwh: 100 * i })
+
+  it('goes to a person instead of quoting the first four', () => {
+    const state = mergeReadings(
+      emptyMeterState(),
+      [1, 2, 3, 4, 5].map(meter),
+    )
+    expect(resolveMeterGate(state).kind).toBe('handoff')
+  })
+
+  it('goes to a person as soon as the customer states more than fit', () => {
+    const state = stateWith([meter(1), meter(2)], { expected: 6 })
+    expect(resolveMeterGate(state).kind).toBe('handoff')
+  })
+})
+
+describe('combineReadings — an amount one of the bills never gave', () => {
+  it('reports no cost rather than the cost of part of the property', () => {
+    const combined = combineReadings([
+      bill(),
+      bill({
+        numero_servicio: '782250505386',
+        importe_periodo_mxn: null,
+        importe_total_a_pagar_mxn: null,
+        costo_periodo_mxn: null,
+      }),
+    ])
+    expect(combined.costo_periodo_mxn).toBeNull()
+    expect(combined.importe_periodo_mxn).toBeNull()
+    expect(combined.importe_total_a_pagar_mxn).toBeNull()
+  })
+})

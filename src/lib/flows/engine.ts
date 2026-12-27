@@ -894,7 +894,15 @@ export async function dispatchInboundToFlows(
       // One SELECT for the whole flow's nodes — advance loop is now
       // in-memory. See loadAllNodes.
       const nodes = await loadAllNodes(db, activeRun.flow_id);
-      return handleReplyForActiveRun(db, activeRun, input.message, nodes);
+      // `await` here and below, not a bare return: without it a rejection
+      // skips this function's catch and takes the webhook's whole turn
+      // with it, assistant included.
+      return await handleReplyForActiveRun(
+        db,
+        activeRun,
+        input.message,
+        nodes,
+      );
     }
 
     // No active run → look for a flow whose entry trigger matches.
@@ -908,7 +916,7 @@ export async function dispatchInboundToFlows(
       return { consumed: false, outcome: "no_match" };
     }
     const nodes = await loadAllNodes(db, flow.id);
-    return startNewRun(db, flow, input, nodes);
+    return await startNewRun(db, flow, input, nodes);
   } catch (err) {
     console.error(
       "[flows] dispatchInboundToFlows threw:",

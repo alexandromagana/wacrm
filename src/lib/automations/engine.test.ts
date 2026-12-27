@@ -26,6 +26,11 @@ const h = vi.hoisted(() => ({
     contactTagCount: 0,
     // Send steps resolve a conversation before they can target anyone.
     conversationRow: null as { id: string } | null,
+    // Steps inside a condition's branches, by the condition's id. `steps`
+    // above answers for the outermost scope.
+    branchSteps: {} as Record<string, Record<string, unknown>[]>,
+    // The run's log row, as the last write left it.
+    log: { steps_executed: [], status: "success" } as Record<string, unknown>,
   },
 }));
 
@@ -83,10 +88,17 @@ vi.mock("./admin-client", () => {
     }
     if (table === "automation_logs") {
       if (type === "insert") return { data: { id: "log1" }, error: null };
-      if (type === "update") return { data: null, error: null };
-      return { data: { steps_executed: [], status: "success" }, error: null };
+      if (type === "update") {
+        Object.assign(state.log, ops.payload);
+        return { data: null, error: null };
+      }
+      return { data: { ...state.log }, error: null };
     }
-    if (table === "automation_steps") return { data: state.steps, error: null };
+    if (table === "automation_steps") {
+      const parent = ops.filters.find(([, k]) => k === "parent_step_id")?.[2];
+      const steps = parent ? state.branchSteps[String(parent)] : state.steps;
+      return { data: steps ?? [], error: null };
+    }
     return { data: null, error: null };
   }
 
@@ -139,6 +151,7 @@ import {
   triggerMatches,
   interpolate,
 } from "./engine";
+import { engineSendText } from "./meta-send";
 import type { Automation } from "@/types";
 
 const ACCOUNT = "acct-1";
@@ -157,6 +170,8 @@ beforeEach(() => {
   h.state.automationRow = null;
   h.state.contactTagCount = 0;
   h.state.conversationRow = null;
+  h.state.branchSteps = {};
+  h.state.log = { steps_executed: [], status: "success" };
 });
 
 describe("runAutomationsForTrigger — tenant isolation", () => {
@@ -740,3 +755,70 @@ describe("interpolate", () => {
     expect(interpolate("x{{nope.thing}}y", args())).toBe("xy");
   });
 });
+
+describe("the run log", () => {
+  it("says a run failed when the step that failed was inside a branch", async () => {
+    h.state.owned = { id: "c1" };
+    h.state.automations = [automationWithUpdateStep()];
+    h.state.steps = [
+      {
+        id: "cond",
+        automation_id: "a1",
+        step_type: "condition",
+        position: 0,
+        parent_step_id: null,
+        step_config: { subject: "tag_presence", operand: "t1" },
+      },
+      { ...updateStep(), id: "after", position: 1 },
+    ];
+    // Nobody to send to: no conversation, so the step throws.
+    h.state.branchSteps = {
+      cond: [{ ...messageStep("hola"), id: "child", parent_step_id: "cond" }],
+    };
+
+    await runAutomationsForTrigger({
+      accountId: ACCOUNT,
+      triggerType: "new_message_received",
+      contactId: "c1",
+      context: {},
+    });
+
+    expect(h.state.log.status).toBe("failed");
+    expect(h.state.log.error_message).toBeTruthy();
+    // The step after the condition still ran, as it always has.
+    expect(h.state.log.steps_executed).toContainEqual(
+      expect.objectContaining({ step_id: "after", status: "success" }),
+    );
+  });
+});
+
+describe("send_message", () => {
+  it("greets the contact by name", async () => {
+    h.state.owned = { id: "c1", name: "Arely Ramírez" } as { id: string };
+    h.state.conversationRow = { id: "conv-1" };
+    h.state.automations = [automationWithUpdateStep()];
+    h.state.steps = [messageStep("Hola {{contact.first_name|cliente}}, ¿seguimos?")];
+
+    await runAutomationsForTrigger({
+      accountId: ACCOUNT,
+      triggerType: "new_message_received",
+      contactId: "c1",
+      context: {},
+    });
+
+    expect(vi.mocked(engineSendText)).toHaveBeenCalledWith(
+      expect.objectContaining({ text: "Hola Arely, ¿seguimos?" }),
+    );
+  });
+});
+
+function messageStep(text: string) {
+  return {
+    id: "s1",
+    automation_id: "a1",
+    step_type: "send_message",
+    position: 0,
+    parent_step_id: null,
+    step_config: { text },
+  };
+}

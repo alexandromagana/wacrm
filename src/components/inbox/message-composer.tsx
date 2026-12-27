@@ -133,6 +133,13 @@ function formatDuration(seconds: number): string {
  *  Meta-accepted format means no server ffmpeg / transcode step. */
 const OPUS_ENCODER_PATH = "/opus/encoderWorker.min.js";
 
+/**
+ * Unsent text, by conversation. The composer remounts for each one, so
+ * this is what lets an agent glance at another chat and come back to the
+ * reply they were halfway through. In memory only: a reload clears it.
+ */
+const unsentText = new Map<string, string>();
+
 export function MessageComposer({
   conversationId,
   sessionExpired,
@@ -145,7 +152,11 @@ export function MessageComposer({
 }: MessageComposerProps) {
   const t = useTranslations("Inbox.composer");
 
-  const [text, setText] = useState("");
+  const [text, setText] = useState(() => unsentText.get(conversationId) ?? "");
+  useEffect(() => {
+    if (text) unsentText.set(conversationId, text);
+    else unsentText.delete(conversationId);
+  }, [conversationId, text]);
   const [sending, setSending] = useState(false);
   const [drafting, setDrafting] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);

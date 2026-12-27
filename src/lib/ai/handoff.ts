@@ -22,6 +22,9 @@ export type HandoffReason =
   | 'quote_missing_amount'
   | 'quote_outgrown_history'
   | 'quote_disputed_reading'
+  | 'quote_above_table'
+  | 'quote_send_failed'
+  | 'quote_reply_failed'
   | 'no_reply'
 
 const REASON_TEXT: Record<HandoffReason, string> = {
@@ -37,6 +40,12 @@ const REASON_TEXT: Record<HandoffReason, string> = {
     "No proposal went out: this bimester is far above the bill's own history (the customer likely just moved in or added AC), so the average would undersize the system. Size it from the current consumption in the Cotizador.",
   quote_disputed_reading:
     'No proposal went out: the bill was read more than once and the reads disagreed on the system size, so no reading can be trusted. Check the consumption history on the bill and quote it from the Cotizador.',
+  quote_above_table:
+    'No proposal went out: the consumption calls for a system larger than any standard package, so it needs a custom quote.',
+  quote_send_failed:
+    'The customer was told their quote was on its way, but the PDF failed to send. Generate it from the Cotizador and send it.',
+  quote_reply_failed:
+    'It failed before answering: the bill was read, but no reply and no proposal went out. Quote it from the Cotizador.',
   no_reply: 'It produced no reply to send.',
 }
 

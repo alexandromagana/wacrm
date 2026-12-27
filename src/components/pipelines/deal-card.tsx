@@ -66,8 +66,8 @@ export function DealCard({ deal, stage, range, onEdit, isOverlay }: DealCardProp
     <button
       type="button"
       onClick={(e) => {
-        // `onClick` still fires after a non-drag tap because the PointerSensor
-        // requires 5px movement before it counts as a drag.
+        // `onClick` still fires after a non-drag tap because a drag needs
+        // 5px of mouse travel, or a finger resting on the card first.
         if (isOverlay) return;
         e.stopPropagation();
         onEdit(deal);

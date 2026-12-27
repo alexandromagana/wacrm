@@ -46,7 +46,11 @@ export async function findExistingContact(
     .from("contacts")
     .select("*")
     .eq("account_id", accountId)
-    .like("phone", `%${suffix}`);
+    // Digits against digits. The raw column holds whatever was typed —
+    // "+52 998 123 4567" never ends in "81234567" — so those contacts
+    // were missed here and then refused by the unique index on this same
+    // normalized column.
+    .like("phone_normalized", `%${suffix}`);
 
   if (error || !data) return null;
 

@@ -767,6 +767,20 @@ describe('formatReceiptNote — never a promise without a document', () => {
     }
   })
 
+  it('says a person prepares the quote when the consumption is past the table', () => {
+    // The dispatcher hands these to a person; the message has to agree.
+    const note = formatReceiptNote(
+      extraction({
+        consumo_periodo_actual_kwh: 9000,
+        cantidad_periodos_usados: 6,
+        promedio_bimestral_kwh: 9000,
+      }),
+    )
+    expect(note).toContain('consumo_fuera_de_tabla')
+    expect(note).toContain('un compañero')
+    expect(note).toContain('NO se envía ninguna propuesta en PDF')
+  })
+
   it('still says a priced bill with its amount is on its way', () => {
     const note = formatReceiptNote({ ...fernando(), costo_periodo_mxn: 5988 })
     expect(note).toContain('sistema_cotizado: 12 paneles')

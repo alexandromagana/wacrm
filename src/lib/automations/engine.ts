@@ -290,7 +290,7 @@ async function executeStepsFrom(args: ExecuteArgs): Promise<void> {
   }
   if (!steps || steps.length === 0) {
     if (args.parentStepId === null && args.logId) {
-      await finalizeLog(args.logId, 'success', null)
+      await appendResults(args.logId, [], 'success', null)
     }
     return
   }
@@ -376,8 +376,15 @@ async function executeStepsFrom(args: ExecuteArgs): Promise<void> {
   if (args.parentStepId === null) {
     await appendResults(args.logId, results, status, errorMessage)
   } else {
-    // Nested branch — just append results; parent scope decides final status.
-    await appendResults(args.logId, results, null, errorMessage)
+    // Nested branch — the outer scope decides the final status, except
+    // for a failure: the outer scope only sees that the condition itself
+    // evaluated, so it reported "success" for a message never sent.
+    await appendResults(
+      args.logId,
+      results,
+      status === 'failed' ? 'failed' : null,
+      errorMessage,
+    )
   }
 }
 
@@ -388,7 +395,11 @@ async function runStep(step: AutomationStep, args: ExecuteArgs): Promise<string>
     case 'send_message': {
       const cfg = step.step_config as SendMessageStepConfig
       if (!args.contactId) throw new Error('send_message needs a contact')
-      const text = interpolate(cfg.text, args)
+      const text = interpolate(
+        cfg.text,
+        args,
+        await loadInterpolationContact(args, [cfg.text]),
+      )
       if (!text.trim()) throw new Error('send_message has empty text')
       const conversationId = await resolveConversationId(args)
       const { whatsapp_message_id } = await engineSendText({
@@ -447,19 +458,7 @@ async function runStep(step: AutomationStep, args: ExecuteArgs): Promise<string>
             })
             .map((k) => String(cfg.variables![k]))
         : []
-      // Expand placeholders in the parameter values. Contact fields are
-      // fetched once, and only when a parameter actually asks for one —
-      // most templates don't.
-      let tplContact: InterpolationContact | null = null
-      if (params.some((p) => p.includes('{{contact.')) && args.contactId) {
-        const { data } = await db
-          .from('contacts')
-          .select('name')
-          .eq('id', args.contactId)
-          .eq('account_id', args.automation.account_id)
-          .maybeSingle()
-        tplContact = { name: (data?.name as string | null) ?? null }
-      }
+      const tplContact = await loadInterpolationContact(args, params)
       const resolvedParams = params.map((p) => interpolate(p, args, tplContact))
       // Meta rejects an empty parameter, which would fail the whole
       // send. Surface it as a clear step failure instead of a cryptic
@@ -942,6 +941,27 @@ interface InterpolationContact {
 }
 
 /**
+ * The contact behind `{{contact.*}}`, for any step that writes to the
+ * customer. Null — and no query — when none of `texts` asks for it,
+ * which is most of them.
+ */
+async function loadInterpolationContact(
+  args: ExecuteArgs,
+  texts: readonly string[],
+): Promise<InterpolationContact | null> {
+  if (!args.contactId || !texts.some((t) => /\{\{\s*contact\./.test(t))) {
+    return null
+  }
+  const { data } = await supabaseAdmin()
+    .from('contacts')
+    .select('name')
+    .eq('id', args.contactId)
+    .eq('account_id', args.automation.account_id)
+    .maybeSingle()
+  return { name: (data?.name as string | null) ?? null }
+}
+
+/**
  * Expand `{{…}}` placeholders. Supports `{{message.text}}`,
  * `{{vars.x}}`, and — when a contact is supplied — `{{contact.name}}`
  * and `{{contact.first_name}}`.
@@ -1004,8 +1024,9 @@ async function appendResults(
     ...newItems,
   ]
   const update: Record<string, unknown> = { steps_executed: merged }
-  // Only overwrite status on the outermost scope — nested branches pass null.
-  if (status !== null) {
+  // Nested branches pass null unless they failed, and a failure stays:
+  // the scopes that finish after it must not paint over it.
+  if (status !== null && existing?.status !== 'failed') {
     update.status = status
   }
   if (errorMessage) update.error_message = errorMessage

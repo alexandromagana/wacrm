@@ -809,7 +809,10 @@ export default function InboxPage() {
             toggle — which is itself desktop-only — never affects it. */}
         {contactPanelOpen && (
           <div className="hidden lg:block">
+            {/* Keyed so a note half-written for one customer is never
+                saved on the next one opened. */}
             <ContactSidebar
+              key={activeContact?.id ?? "none"}
               contact={activeContact}
               onTagsChange={handleContactTagsChange}
             />
@@ -831,7 +834,10 @@ export default function InboxPage() {
             <SheetHeader className="border-b border-border px-4 py-3">
               <SheetTitle>{t("contactPanelTitle")}</SheetTitle>
             </SheetHeader>
+            {/* Keyed so a note half-written for one customer is never
+                saved on the next one opened. */}
             <ContactSidebar
+              key={activeContact?.id ?? "none"}
               contact={activeContact}
               className="w-full border-l-0"
               onTagsChange={handleContactTagsChange}

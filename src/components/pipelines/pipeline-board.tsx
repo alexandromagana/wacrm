@@ -5,7 +5,8 @@ import {
   DndContext,
   DragOverlay,
   KeyboardSensor,
-  PointerSensor,
+  MouseSensor,
+  TouchSensor,
   useSensor,
   useSensors,
   useDroppable,
@@ -73,7 +74,13 @@ export function PipelineBoard({
 
   const sensors = useSensors(
     // 5px activation distance avoids clicks being interpreted as drags.
-    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(MouseSensor, { activationConstraint: { distance: 5 } }),
+    // A finger has to rest on the card first. Cards fill the column on a
+    // phone, so treating any 5px of movement as a drag left no way to
+    // scroll the board — and a swipe could drop a deal in another stage.
+    useSensor(TouchSensor, {
+      activationConstraint: { delay: 250, tolerance: 8 },
+    }),
     // Keyboard drag support: focus a card, Space to pick up, arrows to move,
     // Space to drop, Escape to cancel.
     useSensor(KeyboardSensor),
@@ -140,7 +147,13 @@ export function PipelineBoard({
             />
           );
         })}
-        <LostColumn deals={lostDeals} range={range} onEditDeal={onEditDeal} />
+        {/* Waits for the stages. Rendered alone, it is the first thing the
+            mobile snap container locks onto, and the browser keeps that
+            lock when the stages arrive in front of it — the board then
+            opens on Lost instead of on the first stage. */}
+        {sortedStages.length > 0 && (
+          <LostColumn deals={lostDeals} range={range} onEditDeal={onEditDeal} />
+        )}
       </div>
 
       <DragOverlay
@@ -395,7 +408,7 @@ function DraggableDealCard({
       ref={setNodeRef}
       {...listeners}
       {...attributes}
-      style={{ opacity: isDragging ? 0.3 : 1, touchAction: disabled ? undefined : "none" }}
+      style={{ opacity: isDragging ? 0.3 : 1, touchAction: disabled ? undefined : "manipulation" }}
     >
       <DealCard deal={deal} stage={stage} range={range} onEdit={onEdit} />
     </div>

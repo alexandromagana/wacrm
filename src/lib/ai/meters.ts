@@ -187,6 +187,30 @@ function sumByPeriod(series: readonly (readonly number[])[]): number[] {
   )
 }
 
+/**
+ * A sum of amounts, or null when any bill's is missing.
+ *
+ * `sumOrNull` skips the gaps, which for money is worse than having no
+ * figure: the pesos of two meters out of three print on the proposal as
+ * what the whole property pays, and the savings are computed from it.
+ * Null takes the path a single unreadable amount already takes — the bot
+ * asks for a clearer photo.
+ */
+function sumIfComplete(values: readonly (number | null)[]): number | null {
+  return values.some((v) => v == null || !Number.isFinite(v))
+    ? null
+    : sumOrNull(values)
+}
+
+/** Whether a reading carries any kWh at all — what makes it a bill. */
+function hasConsumption(r: ReceiptExtraction): boolean {
+  return (
+    r.consumo_periodo_actual_kwh != null ||
+    r.promedio_bimestral_kwh != null ||
+    r.historial_bimestres_kwh.length > 0
+  )
+}
+
 /** Same, for the history's money column, where a null means "that row
  *  was unreadable". A null on any meter makes the whole-property figure
  *  unknowable for that bimester, so it stays null and `projectionBaseCost`
@@ -268,15 +292,17 @@ export function combineReadings(
     // against a real meter.
     numero_servicio: null,
     ciudad: first((r) => r.ciudad),
-    importe_periodo_mxn: sumOrNull(readings.map((r) => r.importe_periodo_mxn)),
+    importe_periodo_mxn: sumIfComplete(
+      readings.map((r) => r.importe_periodo_mxn),
+    ),
     importe_dap_mxn: sumOrNull(readings.map((r) => r.importe_dap_mxn)),
-    importe_total_a_pagar_mxn: sumOrNull(
+    importe_total_a_pagar_mxn: sumIfComplete(
       readings.map((r) => r.importe_total_a_pagar_mxn),
     ),
     historial_bimestres_importe_mxn: sumByPeriodNullable(
       readings.map((r) => r.historial_bimestres_importe_mxn),
     ),
-    costo_periodo_mxn: sumOrNull(readings.map((r) => r.costo_periodo_mxn)),
+    costo_periodo_mxn: sumIfComplete(readings.map((r) => r.costo_periodo_mxn)),
     advertencias,
   }
 }
@@ -496,20 +522,42 @@ export function mergeReadings(
   mediaIds: readonly string[] = [],
 ): MeterState {
   const readings = [...state.readings]
+  let expected = state.expected
+  /** Whether anything in `incoming` changed what the batch knows. */
+  let learned = false
   for (const reading of incoming) {
     if (isContinuationPage(reading)) {
       const half = pageOneAwaitingHistory(readings)
       if (half >= 0) {
         readings[half] = joinPages(readings[half], reading)
+        learned = true
         continue
       }
     }
     const existing = readings.findIndex((r) => sameMeter(r, reading))
-    if (existing >= 0) readings[existing] = retakeReading(readings[existing], reading)
-    else if (readings.length < MAX_METERS) readings.push(reading)
+    if (existing >= 0) {
+      // A retake that shows no consumption never replaces one that does.
+      const retake = retakeReading(readings[existing], reading)
+      if (!hasConsumption(retake)) continue
+      readings[existing] = retake
+    } else if (!hasConsumption(reading)) {
+      // A roof, a blurry page: the reader answered, with every figure
+      // blank. Counted as a meter it blocked the good photo that came
+      // next, which landed as "the second of two".
+      continue
+    } else if (readings.length < MAX_METERS) {
+      readings.push(reading)
+    } else {
+      // One more meter than the batch holds. Dropping it quietly would
+      // size the system for the ones that fit; a stated count past the
+      // limit is what sends the gate to a person.
+      expected = Math.max(expected ?? 0, MAX_METERS + 1)
+    }
+    learned = true
   }
   return {
     ...state,
+    expected,
     readings,
     readMediaIds: [...new Set([...state.readMediaIds, ...mediaIds])],
     // A bill arriving IS the answer to "how many do you have?", even
@@ -517,12 +565,12 @@ export function mergeReadings(
     // keeps the ask bound measuring a stalled conversation rather than
     // a slow one — otherwise a customer who sends their meters one
     // message at a time gets handed to a human for cooperating.
-    askedCount: incoming.length > 0 ? 0 : state.askedCount,
+    askedCount: learned ? 0 : state.askedCount,
     // A new bill is new evidence, so whatever the old quote was parked
     // on no longer describes what we hold. Keeping the hold would ask
     // the customer to explain a window that has since changed, and
     // could release a proposal priced from a different set of bills.
-    hold: incoming.length > 0 ? null : state.hold,
+    hold: learned ? null : state.hold,
     updatedAt: new Date().toISOString(),
   }
 }
@@ -714,6 +762,12 @@ export function resolveMeterGate(state: MeterState): MeterGate {
   if (count === 0) return { kind: 'handoff', count }
 
   const reading = combineReadings(state.readings)
+
+  // More meters than the batch can hold: it would never fill, and the
+  // bot would keep asking for bills it has nowhere to put.
+  if (state.expected != null && state.expected > MAX_METERS) {
+    return { kind: 'handoff', count }
+  }
 
   if (state.expected != null) {
     if (count >= state.expected) return { kind: 'ready', reading, count }

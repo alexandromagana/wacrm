@@ -378,6 +378,17 @@ function isValidStatusTransition(current: string, incoming: string): boolean {
   return ii > ci
 }
 
+/** Every value `messages.status` holds. `sending` is the one a broadcast
+ *  recipient never has: the row exists before Meta has accepted it. */
+const MESSAGE_STATUSES = ['sending', 'sent', 'delivered', 'read', 'failed']
+
+/** The statuses a stored message may move to `incoming` from. */
+function messageStatusesThatMayBecome(incoming: string): string[] {
+  return MESSAGE_STATUSES.filter((current) =>
+    isValidStatusTransition(current === 'sending' ? 'pending' : current, incoming),
+  )
+}
+
 /**
  * One line for the inbox tooltip. Prefers `error_data.details` — Meta's
  * most specific field — then falls back up the chain; mirrors the
@@ -411,13 +422,21 @@ async function handleStatusUpdate(status: {
   if (status.status === 'failed') {
     update.status_error = statusErrorReason(status.errors)
   }
-  const { error: msgErr } = await supabaseAdmin()
-    .from('messages')
-    .update(update)
-    .eq('message_id', status.id)
+  // Forward-only, like the recipients below: Meta does not promise order,
+  // and a late `delivered` used to take a message the customer had
+  // already read back a tick. Filtered in the UPDATE itself, so two
+  // statuses racing each other cannot read the same starting point.
+  const movableFrom = messageStatusesThatMayBecome(status.status)
+  if (movableFrom.length > 0) {
+    const { error: msgErr } = await supabaseAdmin()
+      .from('messages')
+      .update(update)
+      .eq('message_id', status.id)
+      .in('status', movableFrom)
 
-  if (msgErr) {
-    console.error('Error updating message status:', msgErr)
+    if (msgErr) {
+      console.error('Error updating message status:', msgErr)
+    }
   }
 
   // Webhook fan-out for this status change happens at the END of this
@@ -525,6 +544,26 @@ async function flagBroadcastReplyIfAny(accountId: string, contactId: string) {
   } catch (err) {
     console.error('flagBroadcastReplyIfAny failed:', err)
   }
+}
+
+/** Whether this conversation already holds the message Meta is delivering. */
+async function isAlreadyStored(
+  metaId: string,
+  conversationId: string,
+): Promise<boolean> {
+  const { data, error } = await supabaseAdmin()
+    .from('messages')
+    .select('id')
+    .eq('message_id', metaId)
+    .eq('conversation_id', conversationId)
+    .limit(1)
+    .maybeSingle()
+  if (error) {
+    // Fail open: a duplicate is a nuisance, a dropped message is a lead.
+    console.error('[webhook] duplicate check failed:', error)
+    return false
+  }
+  return data != null
 }
 
 /**
@@ -654,6 +693,12 @@ async function processMessage(
     })
   }
 
+  // Meta redelivers what it is not sure we received. Without this the
+  // same message was stored again, counted as unread again and answered
+  // again. Scoped to the conversation because Meta ids repeat across
+  // numbers (migration 009).
+  if (await isAlreadyStored(message.id, conversation.id)) return
+
   // Reactions short-circuit here — they aren't messages. We never insert
   // into `messages`, never bump unread_count, never update last_message_text.
   // Done before parseMessageContent so the media-URL fetch is skipped.
@@ -739,6 +784,13 @@ async function processMessage(
     // the column; null for every other content_type so existing inserts
     // behave identically.
     interactive_reply_id: interactiveReplyId,
+    // A sticker is stored as an image but is never a bill, and nothing
+    // in the row says so afterwards. Stamped as read at the moment it was
+    // sent, the reader skips it and `resolveInboundBurst` can tell it
+    // from a photo.
+    ...(message.type === 'sticker' && {
+      ai_receipt_read_at: customerMessageAt.toISOString(),
+    }),
   })
 
   if (msgError) {
@@ -993,6 +1045,7 @@ async function processMessage(
         receiptMediaIds:
           receiptMediaIds.length > 0 ? receiptMediaIds : undefined,
         accessToken: receiptMediaIds.length > 0 ? accessToken : undefined,
+        customerMessageAt: customerMessageAt.toISOString(),
       })
     }
   }
@@ -1213,8 +1266,15 @@ async function findOrCreateContact(
   )
 
   if (existingContact) {
-    // Update name if it changed
-    if (name && name !== existingContact.name) {
+    // The WhatsApp profile name only fills a gap. It used to replace
+    // whatever was there on every message, so the name a person typed in,
+    // or the one the lead form brought, lasted until the customer wrote
+    // again — and the next proposal was addressed to a nickname.
+    const hasOwnName =
+      Boolean(existingContact.name?.trim()) &&
+      normalizePhone(existingContact.name!) !==
+        normalizePhone(existingContact.phone)
+    if (name && !hasOwnName && name !== existingContact.name) {
       await supabaseAdmin()
         .from('contacts')
         .update({ name, updated_at: new Date().toISOString() })
