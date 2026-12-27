@@ -412,6 +412,11 @@ describe('api_keys and webhook_endpoints', () => {
       expect(statements).toContain(
         `create trigger stop_access_without_author before update on public.${table} for each row when (old.created_by is not null and new.created_by is null) execute function public.stop_access_without_author()`,
       )
+      expect(lastBody('stop_access_without_author')).toContain(
+        table === 'api_keys'
+          ? 'NEW.revoked_at := COALESCE(NEW.revoked_at, NOW());'
+          : 'NEW.is_active := FALSE;',
+      )
     },
   )
 
@@ -422,7 +427,9 @@ describe('api_keys and webhook_endpoints', () => {
     const body = lastBody('sign_api_key')
     expect(body).toMatch(/current_user IN \('anon', 'authenticated'\)/)
     expect(body).toMatch(/NEW\.created_by := auth\.uid\(\)/)
-    expect(body).toMatch(/account_role IN \('owner', 'admin'\)/)
+    expect(body).toMatch(
+      /WHERE user_id = NEW\.created_by\s+AND account_id = NEW\.account_id\s+AND account_role IN \('owner', 'admin'\)\s+FOR SHARE;\s+IF NOT FOUND THEN\s+RAISE EXCEPTION/,
+    )
 
     // The app writes webhooks with the service role only.
     for (const privilege of ['insert', 'update']) {
@@ -439,6 +446,9 @@ describe('api_keys and webhook_endpoints', () => {
     ])
     expect(lastTrigger('keep_api_key_revoked')).toBe(
       'create trigger keep_api_key_revoked before update on public.api_keys for each row when (old.revoked_at is not null and new.revoked_at is null) execute function public.keep_api_key_revoked()',
+    )
+    expect(lastBody('keep_api_key_revoked')).toMatch(
+      /IF current_user IN \('anon', 'authenticated'\) THEN\s+RAISE EXCEPTION/,
     )
   })
 })
@@ -462,30 +472,57 @@ describe('a member who leaves', () => {
 
 describe('links between rows', () => {
   it.each([
-    ['contact_tags', 'before insert or update on'],
+    [
+      'contact_tags',
+      'before insert or update on',
+      ['t.account_id = c.account_id', 't.id = NEW.tag_id'],
+    ],
     [
       'contact_custom_values',
       'before insert or update of contact_id, custom_field_id on',
+      ['f.account_id = c.account_id', 'f.id = NEW.custom_field_id'],
     ],
     [
       'broadcast_recipients',
       'before insert or update of contact_id, broadcast_id on',
+      ['b.account_id = c.account_id', 'b.id = NEW.broadcast_id'],
     ],
-    ['messages', 'before insert or update of reply_to_message_id on'],
-    ['deals', 'before insert or update of account_id, pipeline_id, stage_id on'],
-  ])('stay inside the account without a key to check it: %s', (table, when) => {
-    const trigger = statements
-      .filter((statement) =>
-        new RegExp(
-          `^(?:create|drop) trigger (?:if exists )?require_same_account\\b.* on public\\.${table}\\b`,
-        ).test(statement),
+    [
+      'messages',
+      'before insert or update of reply_to_message_id on',
+      ['m.conversation_id = NEW.conversation_id'],
+    ],
+    [
+      'deals',
+      'before insert or update of account_id, pipeline_id, stage_id on',
+      [
+        'p.id = s.pipeline_id',
+        'p.id = NEW.pipeline_id',
+        'p.account_id = NEW.account_id',
+      ],
+    ],
+  ])(
+    'stay inside the account without a key to check it: %s',
+    (table, when, conditions) => {
+      const trigger = statements
+        .filter((statement) =>
+          new RegExp(
+            `^(?:create|drop) trigger (?:if exists )?require_same_account\\b.* on public\\.${table}\\b`,
+          ).test(statement),
+        )
+        .at(-1)
+      expect(trigger).toContain(
+        `create trigger require_same_account ${when} public.${table} for each row`,
       )
-      .at(-1)
-    expect(trigger).toContain(
-      `create trigger require_same_account ${when} public.${table} for each row`,
-    )
-    expect(lastBody('require_same_account')).toContain(`WHEN '${table}' THEN`)
-  })
+
+      const body = lastBody('require_same_account')
+      const check = new RegExp(
+        `WHEN '${table}' THEN\\s+v_same := (EXISTS[^;]*);`,
+      ).exec(body)?.[1]
+      for (const condition of conditions) expect(check).toContain(condition)
+      expect(body).toMatch(/IF NOT v_same THEN\s+RAISE EXCEPTION/)
+    },
+  )
 
   it.each([
     ['conversations', 'assigned_agent_id'],
