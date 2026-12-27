@@ -12,6 +12,13 @@ export async function proxy(request: NextRequest) {
 
   let supabaseResponse = NextResponse.next({ request })
 
+  // For responses that depend on who is asking: they carry auth cookies
+  // or redirect based on the session, so a shared cache must not replay
+  // them to someone else. A header set here wins over next.config.ts,
+  // which marks /login and /signup public for signed-out visitors.
+  const keepPrivate = (response: NextResponse) =>
+    response.headers.set('Cache-Control', 'private, no-store')
+
   const supabase = createServerClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
@@ -26,6 +33,7 @@ export async function proxy(request: NextRequest) {
           cookiesToSet.forEach(({ name, value, options }) =>
             supabaseResponse.cookies.set(name, value, options)
           )
+          keepPrivate(supabaseResponse)
         },
       },
     }
@@ -47,6 +55,7 @@ export async function proxy(request: NextRequest) {
     supabaseResponse.cookies.getAll().forEach((cookie) => {
       response.cookies.set(cookie)
     })
+    keepPrivate(response)
     return response
   }
 
