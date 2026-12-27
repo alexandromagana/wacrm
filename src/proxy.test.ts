@@ -56,6 +56,48 @@ const ROTATED = {
   options: { path: "/", httpOnly: true },
 };
 
+describe("proxy — responses tied to a session stay out of shared caches", () => {
+  const cacheControl = async (path: string) =>
+    (await proxy(new NextRequest(`https://app.test${path}`))).headers.get(
+      "cache-control",
+    );
+
+  // next.config.ts marks these pages public, for signed-out visitors. The
+  // redirect a signed-in user gets on the same URL must not be cached.
+  it.each(["/login", "/signup", "/login?invite=abc123"])(
+    "marks the redirect off %s as private, even without new cookies",
+    async (path) => {
+      mockUser = { id: "user-1" };
+
+      expect(await cacheControl(path)).toBe("private, no-store");
+    },
+  );
+
+  it("marks the redirect to /login as private", async () => {
+    expect(await cacheControl("/dashboard")).toBe("private, no-store");
+  });
+
+  it.each(["/dashboard", "/manifest.webmanifest"])(
+    "marks %s as private when it carries a refreshed cookie",
+    async (path) => {
+      mockUser = { id: "user-1" };
+      refreshedCookies = [ROTATED];
+
+      expect(await cacheControl(path)).toBe("private, no-store");
+    },
+  );
+
+  it("marks /login as private when it clears a dead session", async () => {
+    refreshedCookies = [{ ...ROTATED, value: "" }];
+
+    expect(await cacheControl("/login")).toBe("private, no-store");
+  });
+
+  it("leaves the header to next.config.ts for a plain signed-out visit", async () => {
+    expect(await cacheControl("/login")).toBeNull();
+  });
+});
+
 describe("proxy — refreshed auth cookies survive redirects", () => {
   it("carries the rotated token when redirecting a signed-in user off /login", async () => {
     mockUser = { id: "user-1" };

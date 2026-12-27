@@ -159,7 +159,10 @@ const nextConfig: NextConfig = {
    *   rule. A Cache-Control set here replaces the one the page would
    *   send, so a page that depends on the session has to be listed in
    *   PRIVATE_PAGES. When several rules match, the last one wins, so
-   *   the private rule has to stay after the public one.
+   *   the private rule has to stay after the public one. Only
+   *   src/proxy.ts can override this file: it sends `private, no-store`
+   *   on its redirects and on any response with refreshed auth cookies,
+   *   public pages included.
    *
    * Security headers are appended via a separate catch-all rule
    * below — Next.js merges headers from every matching rule, so
