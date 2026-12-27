@@ -14,6 +14,7 @@ let refreshedCookies: Array<{
   value: string;
   options: Record<string, unknown>;
 }> = [];
+let getUserCalls = 0;
 
 vi.mock("@supabase/ssr", () => ({
   createServerClient: (
@@ -28,6 +29,7 @@ vi.mock("@supabase/ssr", () => ({
       // refreshed inside getUser(), which rotates the refresh token and
       // pushes the new cookies through setAll() before resolving.
       getUser: async () => {
+        getUserCalls += 1;
         if (refreshedCookies.length) opts.cookies.setAll(refreshedCookies);
         return { data: { user: mockUser } };
       },
@@ -43,6 +45,7 @@ beforeEach(() => {
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "anon-key";
   mockUser = null;
   refreshedCookies = [];
+  getUserCalls = 0;
 });
 
 afterEach(() => vi.clearAllMocks());
@@ -109,5 +112,42 @@ describe("proxy — refreshed auth cookies survive redirects", () => {
     // No redirect — the normal NextResponse.next() already carries cookies.
     expect(res.headers.get("location")).toBeNull();
     expect(res.cookies.get(ROTATED.name)?.value).toBe(ROTATED.value);
+  });
+});
+
+describe("proxy — password reset", () => {
+  it.each([
+    "/auth/callback?code=abc&next=/reset-password",
+    "/reset-password",
+    "/reset-password?error=expired",
+    "/forgot-password",
+  ])("lets a signed-out visitor open %s", async (path) => {
+    const res = await proxy(new NextRequest(`https://app.test${path}`));
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get("location")).toBeNull();
+  });
+
+  it.each(["/reset-password", "/forgot-password"])(
+    "does not bounce a signed-in user off %s",
+    async (path) => {
+      // The recovery link signs the user in, and the "request a new link"
+      // button has to work for someone who still has a session.
+      mockUser = { id: "user-1" };
+
+      const res = await proxy(new NextRequest(`https://app.test${path}`));
+
+      expect(res.headers.get("location")).toBeNull();
+    },
+  );
+
+  it("leaves the session alone on /auth/callback", async () => {
+    // For a session that ended elsewhere, getUser() also deletes the PKCE
+    // code verifier, and the callback cannot trade the code without it.
+    await proxy(
+      new NextRequest("https://app.test/auth/callback?code=abc"),
+    );
+
+    expect(getUserCalls).toBe(0);
   });
 });

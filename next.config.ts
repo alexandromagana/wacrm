@@ -163,6 +163,14 @@ const nextConfig: NextConfig = {
         source: "/:path*",
         headers: [...SECURITY_HEADERS],
       },
+      // Password reset. The callback's response sets the session cookies,
+      // and the page depends on a cookie, so neither may sit in a shared
+      // cache. Has to come after the catch-all above: the last match wins,
+      // even over a header the route sets itself.
+      ...["/auth/callback", "/reset-password"].map((source) => ({
+        source,
+        headers: [{ key: "Cache-Control", value: "private, no-store" }],
+      })),
       {
         // The service worker must never be cached. It falls under the
         // catch-all `s-maxage=300` rule above, and Next merges headers
