@@ -63,6 +63,29 @@ const SECURITY_HEADERS = [
   },
 ] as const;
 
+/**
+ * Pages that must never sit in a shared cache: the dashboard, plus the
+ * two entry points a signed-in user goes through (`/` and the invite
+ * link, whose URL carries a token). Each entry covers everything below
+ * it. src/app/cache-headers.test.ts fails when a folder is added to
+ * src/app/(dashboard) without being listed here.
+ */
+const PRIVATE_PAGES = [
+  "/",
+  "/agents/:path*",
+  "/automations/:path*",
+  "/broadcasts/:path*",
+  "/contacts/:path*",
+  "/dashboard/:path*",
+  "/flows/:path*",
+  "/inbox/:path*",
+  "/join/:path*",
+  "/notifications/:path*",
+  "/pipelines/:path*",
+  "/quotes/:path*",
+  "/settings/:path*",
+];
+
 const nextConfig: NextConfig = {
   /**
    * Standalone output for Docker / EasyPanel deployments.
@@ -121,6 +144,10 @@ const nextConfig: NextConfig = {
    *     the correct production headers for hashed assets.
    *   - /api/*          — no-store. API responses are per-user and
    *     must never be shared across requests at the edge.
+   *   - PRIVATE_PAGES   — private, no-store. The proxy refreshes the
+   *     session on any page, so these responses can carry a user's new
+   *     auth cookie, and signed-out visitors get a redirect to /login
+   *     on the same URL. Neither may be replayed to someone else.
    *   - Everything else — public, brief s-maxage + generous
    *     stale-while-revalidate. The edge serves instantly from cache
    *     for the first 5 min, then returns cached content while
@@ -128,12 +155,14 @@ const nextConfig: NextConfig = {
    *     chunk-hash drift self-heals within ~5 min with no user-
    *     visible latency.
    *
-   *   Note: dynamic dashboard routes (/inbox, /contacts, /pipelines,
-   *   /broadcasts, etc.) are server-rendered per request — Next.js
-   *   and Supabase auth already prevent them from being served
-   *   from a shared cache. The s-maxage here is a ceiling; Next.js
-   *   and auth proxy still set `private` / `no-store` for
-   *   per-user responses.
+   *   Note: Next.js does not protect per-user pages from the public
+   *   rule. A Cache-Control set here replaces the one the page would
+   *   send, so a page that depends on the session has to be listed in
+   *   PRIVATE_PAGES. When several rules match, the last one wins, so
+   *   the private rule has to stay after the public one. Only
+   *   src/proxy.ts can override this file: it sends `private, no-store`
+   *   on its redirects and on any response with refreshed auth cookies,
+   *   public pages included.
    *
    * Security headers are appended via a separate catch-all rule
    * below — Next.js merges headers from every matching rule, so
@@ -156,6 +185,10 @@ const nextConfig: NextConfig = {
           },
         ],
       },
+      ...PRIVATE_PAGES.map((source) => ({
+        source,
+        headers: [{ key: "Cache-Control", value: "private, no-store" }],
+      })),
       {
         // Security headers on every response, including /_next/static
         // assets (nosniff matters there) and /api/* (HSTS + referrer-
@@ -163,6 +196,14 @@ const nextConfig: NextConfig = {
         source: "/:path*",
         headers: [...SECURITY_HEADERS],
       },
+      // Password reset. The callback's response sets the session cookies,
+      // and the page depends on a cookie, so neither may sit in a shared
+      // cache. Has to come after the catch-all above: the last match wins,
+      // even over a header the route sets itself.
+      ...["/auth/callback", "/reset-password"].map((source) => ({
+        source,
+        headers: [{ key: "Cache-Control", value: "private, no-store" }],
+      })),
       {
         // The service worker must never be cached. It falls under the
         // catch-all `s-maxage=300` rule above, and Next merges headers

@@ -2,7 +2,22 @@ import { createServerClient } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
 
 export async function proxy(request: NextRequest) {
+  // The callback trades its code for a session using the PKCE verifier
+  // cookie. When the browser still holds a session that ended elsewhere,
+  // getUser() below deletes that verifier along with it, so the link in
+  // the email would fail. The route does not need the user anyway.
+  if (request.nextUrl.pathname === '/auth/callback') {
+    return NextResponse.next({ request })
+  }
+
   let supabaseResponse = NextResponse.next({ request })
+
+  // For responses that depend on who is asking: they carry auth cookies
+  // or redirect based on the session, so a shared cache must not replay
+  // them to someone else. A header set here wins over next.config.ts,
+  // which marks /login and /signup public for signed-out visitors.
+  const keepPrivate = (response: NextResponse) =>
+    response.headers.set('Cache-Control', 'private, no-store')
 
   const supabase = createServerClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -18,6 +33,7 @@ export async function proxy(request: NextRequest) {
           cookiesToSet.forEach(({ name, value, options }) =>
             supabaseResponse.cookies.set(name, value, options)
           )
+          keepPrivate(supabaseResponse)
         },
       },
     }
@@ -39,6 +55,7 @@ export async function proxy(request: NextRequest) {
     supabaseResponse.cookies.getAll().forEach((cookie) => {
       response.cookies.set(cookie)
     })
+    keepPrivate(response)
     return response
   }
 
@@ -48,10 +65,12 @@ export async function proxy(request: NextRequest) {
   // they can accept the invitation in one click. Without this,
   // a forwarded invite link to someone who's already signed in
   // would silently drop them on /dashboard.
+  // /forgot-password and /reset-password stay open: the recovery link
+  // signs the user in, and asking for another link has to work for
+  // someone who is signed in but does not know their password.
   if (user && (
     request.nextUrl.pathname === '/login' ||
-    request.nextUrl.pathname === '/signup' ||
-    request.nextUrl.pathname === '/forgot-password'
+    request.nextUrl.pathname === '/signup'
   )) {
     const url = request.nextUrl.clone()
     const inviteToken = request.nextUrl.searchParams.get('invite')

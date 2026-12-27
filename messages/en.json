@@ -14,6 +14,28 @@
     "noAccount": "Don't have an account?",
     "createAccount": "Create account"
   },
+  "ResetPassword": {
+    "title": "Choose a new password",
+    "description": "Use at least {min} characters",
+    "newPassword": "New password",
+    "confirmPassword": "Confirm new password",
+    "save": "Save new password",
+    "saving": "Saving...",
+    "tooShort": "Password must be at least {min} characters",
+    "mismatch": "The passwords do not match",
+    "samePassword": "Your new password must be different from the current one",
+    "weakPassword": "That password is too easy to guess. Try a longer one that mixes letters, numbers and symbols.",
+    "unknown": "We couldn't save your new password: {message}",
+    "successTitle": "Password updated",
+    "successDescription": "You're signed in. Use your new password the next time.",
+    "goToDashboard": "Go to dashboard",
+    "problemTitle": "This link doesn't work",
+    "problemExpired": "Your reset link has expired or was already used. Request a new one and open the most recent email.",
+    "problemBrowser": "Reset links only open in the browser where you requested them. Open the link there, or request a new one from this browser.",
+    "problemInvalid": "This reset link isn't valid. Request a new one and open the most recent email.",
+    "requestNewLink": "Request a new link",
+    "backToSignIn": "Back to sign in"
+  },
   "Sidebar": {
     "title": "Gama Energía",
     "dashboard": "Dashboard",
