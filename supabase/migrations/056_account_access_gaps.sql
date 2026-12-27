@@ -43,6 +43,14 @@
 --      need a user_id, so a NULL would break sending instead.
 --      How to delete a login from now on is at the end of this file.
 --
+--   6. An invitation outlived the admin who made it: someone removed from
+--      the team could walk back in, as admin, with a link they had made
+--      before. The author was no help to find it, because
+--      account_invitations_modify (017) lets an admin write any column:
+--      sign a link as the owner, or put a token they know on a
+--      colleague's. Now the database signs each invitation, nobody edits
+--      one, and losing the admin role voids the pending ones.
+--
 -- No row is changed. The app needs no new code: nothing in src/ inserts
 -- a profile or writes owner_user_id.
 --
@@ -77,6 +85,8 @@ REVOKE INSERT ON profiles FROM anon, authenticated;
 --   - the caller's profile and the account they are leaving are locked,
 --     so nobody can join it or write to it between the checks and the
 --     DELETE;
+--   - an invitation is refused once its author is not an admin of the
+--     account any more (section 6);
 --   - an account with other members is refused;
 --   - the data check covers the tables added after 019.
 -- ============================================================
@@ -98,6 +108,15 @@ BEGIN
     RAISE EXCEPTION 'Unauthorized' USING ERRCODE = '42501';
   END IF;
 
+  -- Lock the caller's profile: two redemptions by the same person run
+  -- one after the other, and the second sees where the first left them.
+  -- Before the invitation, because removing a member locks them in that
+  -- order too (section 6) and the two must not deadlock.
+  SELECT account_id INTO v_old_account_id
+  FROM profiles
+  WHERE user_id = v_caller_id
+  FOR UPDATE;
+
   SELECT * INTO v_inv
   FROM account_invitations
   WHERE token_hash = p_token_hash
@@ -114,12 +133,17 @@ BEGIN
     RAISE EXCEPTION 'Invitation has expired' USING ERRCODE = '22023';
   END IF;
 
-  -- Lock the caller's profile: two redemptions by the same person run
-  -- one after the other, and the second sees where the first left them.
-  SELECT account_id INTO v_old_account_id
-  FROM profiles
-  WHERE user_id = v_caller_id
-  FOR UPDATE;
+  -- Section 6 deletes these when the author loses the role. This catches
+  -- the ones it cannot: left from before 056, saved while the removal was
+  -- running, or without an author because the login was deleted.
+  IF NOT EXISTS (
+    SELECT 1 FROM profiles
+    WHERE user_id = v_inv.created_by_user_id
+      AND account_id = v_inv.account_id
+      AND account_role IN ('owner', 'admin')
+  ) THEN
+    RAISE EXCEPTION 'Invitation is no longer valid' USING ERRCODE = '22023';
+  END IF;
 
   IF v_old_account_id IS NULL THEN
     RAISE EXCEPTION 'Caller has no profile' USING ERRCODE = '42501';
@@ -362,6 +386,70 @@ BEGIN
     RAISE EXCEPTION '056: foreign keys still on their old action: %', v_left;
   END IF;
 END $$;
+
+-- ============================================================
+-- 6. INVITATIONS — none outlives the admin role of its author
+--
+-- The app creates, lists and deletes invitations but never edits one;
+-- redeem_invitation, which marks them used, runs as postgres.
+-- ============================================================
+REVOKE UPDATE ON account_invitations FROM anon, authenticated;
+
+-- SECURITY INVOKER on purpose, as in section 3: the server
+-- (service_role) may still name the author.
+CREATE OR REPLACE FUNCTION public.sign_account_invitation()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SET search_path = public
+AS $$
+BEGIN
+  IF current_user IN ('anon', 'authenticated') THEN
+    NEW.created_by_user_id := auth.uid();
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+ALTER FUNCTION public.sign_account_invitation() OWNER TO postgres;
+
+DROP TRIGGER IF EXISTS sign_account_invitation ON public.account_invitations;
+CREATE TRIGGER sign_account_invitation
+  BEFORE INSERT ON public.account_invitations
+  FOR EACH ROW EXECUTE FUNCTION public.sign_account_invitation();
+
+-- On profiles rather than inside remove_account_member, so that every way
+-- of losing the role counts: removed, or changed to agent or viewer. An
+-- owner who transfers the account stays admin and keeps theirs. Deleted,
+-- like the Revoke button in Settings > Members does; the used ones stay
+-- as the record of who came in.
+CREATE OR REPLACE FUNCTION public.void_invitations_of_former_admin()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SET search_path = public
+AS $$
+BEGIN
+  DELETE FROM account_invitations
+  WHERE account_id = OLD.account_id
+    AND created_by_user_id = OLD.user_id
+    AND accepted_at IS NULL;
+  RETURN NULL;
+END;
+$$;
+
+ALTER FUNCTION public.void_invitations_of_former_admin() OWNER TO postgres;
+
+DROP TRIGGER IF EXISTS void_invitations_of_former_admin ON public.profiles;
+CREATE TRIGGER void_invitations_of_former_admin
+  AFTER UPDATE ON public.profiles
+  FOR EACH ROW
+  WHEN (
+    OLD.account_role IN ('owner', 'admin')
+    AND (
+      NEW.account_id IS DISTINCT FROM OLD.account_id
+      OR NEW.account_role NOT IN ('owner', 'admin')
+    )
+  )
+  EXECUTE FUNCTION public.void_invitations_of_former_admin();
 
 -- ============================================================
 -- Deleting a teammate's login from now on

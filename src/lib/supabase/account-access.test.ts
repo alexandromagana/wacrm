@@ -144,6 +144,20 @@ function lastBody(name: string): string {
   return bodies.at(-1) ?? ''
 }
 
+// The last statement to create or drop a trigger.
+function lastTrigger(name: string): string | undefined {
+  const trigger = new RegExp(`^(?:create|drop) trigger .*\\b${name}\\b`)
+  return statements.filter((statement) => trigger.test(statement)).at(-1)
+}
+
+// The last statement to grant or revoke a privilege to signed-in users.
+function lastGrant(privilege: string, table: string): string | undefined {
+  const grant = new RegExp(
+    `^(?:grant|revoke) .*\\b(?:${privilege}|all)\\b.* on (?:table )?(?:public\\.)?${table} (?:to|from) .*\\bauthenticated\\b`,
+  )
+  return statements.filter((statement) => grant.test(statement)).at(-1)
+}
+
 describe('foreign keys', () => {
   const fks = replayForeignKeys()
   const to = (table: string) => fks.filter((fk) => fk.references === table)
@@ -220,14 +234,9 @@ describe('profiles', () => {
   })
 
   it('cannot be inserted by the API roles at all', () => {
-    const last = statements
-      .filter((statement) =>
-        /^(?:grant|revoke) .*\b(?:insert|all)\b.* on (?:table )?(?:public\.)?profiles (?:to|from) .*\bauthenticated\b/.test(
-          statement,
-        ),
-      )
-      .at(-1)
-    expect(last).toBe('revoke insert on profiles from anon, authenticated')
+    expect(lastGrant('insert', 'profiles')).toBe(
+      'revoke insert on profiles from anon, authenticated',
+    )
   })
 })
 
@@ -246,18 +255,61 @@ describe('redeem_invitation', () => {
     expect(members).toBeGreaterThan(-1)
     expect(remove).toBeGreaterThan(members)
   })
+
+  it('refuses an invitation whose author is no longer an admin', () => {
+    const author = body.search(
+      /IF NOT EXISTS \(\s+SELECT 1 FROM profiles\s+WHERE user_id = v_inv\.created_by_user_id\s+AND account_id = v_inv\.account_id\s+AND account_role IN \('owner', 'admin'\)\s+\) THEN\s+RAISE EXCEPTION/,
+    )
+    const join = body.indexOf('UPDATE profiles')
+    expect(author).toBeGreaterThan(-1)
+    expect(join).toBeGreaterThan(author)
+  })
+})
+
+describe('account_invitations', () => {
+  it('cannot be edited by the API roles', () => {
+    expect(lastGrant('update', 'account_invitations')).toBe(
+      'revoke update on account_invitations from anon, authenticated',
+    )
+  })
+
+  it('are signed by the database, not by the client', () => {
+    expect(lastTrigger('sign_account_invitation')).toBe(
+      'create trigger sign_account_invitation before insert on public.account_invitations for each row execute function public.sign_account_invitation()',
+    )
+    const body = lastBody('sign_account_invitation')
+    expect(body).toMatch(/current_user IN \('anon', 'authenticated'\)/)
+    expect(body).toMatch(/NEW\.created_by_user_id := auth\.uid\(\)/)
+  })
+
+  it('are voided when their author loses the admin role', () => {
+    expect(lastTrigger('void_invitations_of_former_admin')).toMatch(
+      /^create trigger \w+ after update on public\.profiles for each row when/,
+    )
+    // splitStatements blanks out strings: read the roles from the source.
+    const source = migrations
+      .flatMap(
+        (sql) =>
+          sql.match(
+            /CREATE TRIGGER void_invitations_of_former_admin\b[^;]*;/gi,
+          ) ?? [],
+      )
+      .at(-1)
+    expect(source).toMatch(/OLD\.account_role IN \('owner', 'admin'\)/)
+    expect(source).toMatch(/NEW\.account_id IS DISTINCT FROM OLD\.account_id/)
+    expect(source).toMatch(/NEW\.account_role NOT IN \('owner', 'admin'\)/)
+
+    const body = lastBody('void_invitations_of_former_admin')
+    expect(body).toMatch(/DELETE FROM account_invitations/)
+    expect(body).toMatch(/created_by_user_id = OLD\.user_id/)
+    // The used ones are the record of who came in.
+    expect(body).toMatch(/accepted_at IS NULL/)
+  })
 })
 
 describe('accounts.owner_user_id', () => {
   it('is guarded against direct writes from the API', () => {
-    const trigger = statements
-      .filter((statement) =>
-        /^(?:create|drop) trigger .*\benforce_account_owner_column\b/.test(
-          statement,
-        ),
-      )
-      .at(-1)
-    expect(trigger).toBe(
+    expect(lastTrigger('enforce_account_owner_column')).toBe(
       'create trigger enforce_account_owner_column before update on public.accounts for each row execute function public.enforce_account_owner_column()',
     )
 

@@ -117,7 +117,33 @@ FROM (
          'member_presence, notifications, profiles, push_subscriptions',
          'member_presence, notifications, profiles, push_subscriptions'
   UNION ALL
-  SELECT 6.1, 'Filas: contactos / conversaciones / mensajes / deals',
+  SELECT 6.1, 'Privilegio UPDATE en account_invitations (anon / authenticated)',
+         has_table_privilege('anon', 'public.account_invitations', 'UPDATE')::text
+           || ' / ' ||
+         has_table_privilege('authenticated', 'public.account_invitations', 'UPDATE')::text,
+         'true / true', 'false / false'
+  UNION ALL
+  SELECT 6.2, 'Triggers que firman y anulan invitaciones',
+         (SELECT count(*)::text FROM pg_trigger
+          WHERE tgenabled = 'O'
+            AND (tgrelid, tgname) IN (
+              ('public.account_invitations'::regclass, 'sign_account_invitation'),
+              ('public.profiles'::regclass, 'void_invitations_of_former_admin'))),
+         '0', '2'
+  UNION ALL
+  -- Con la 056 ya no sirven, pero siguen en la lista: revócalas en
+  -- Ajustes > Miembros.
+  SELECT 6.3, 'Invitaciones pendientes de quien ya no es admin (revisar)',
+         (SELECT count(*)::text FROM public.account_invitations i
+          WHERE i.accepted_at IS NULL AND i.expires_at > now()
+            AND NOT EXISTS (
+              SELECT 1 FROM public.profiles p
+              WHERE p.user_id = i.created_by_user_id
+                AND p.account_id = i.account_id
+                AND p.account_role IN ('owner', 'admin'))),
+         '0', '0'
+  UNION ALL
+  SELECT 7.1, 'Filas: contactos / conversaciones / mensajes / deals',
          (SELECT count(*) FROM public.contacts)::text || ' / ' ||
          (SELECT count(*) FROM public.conversations)::text || ' / ' ||
          (SELECT count(*) FROM public.messages)::text || ' / ' ||
