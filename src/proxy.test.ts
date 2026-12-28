@@ -1,3 +1,6 @@
+import { readdirSync } from "node:fs";
+import { join } from "node:path";
+
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 
@@ -154,6 +157,39 @@ describe("proxy — refreshed auth cookies survive redirects", () => {
     // No redirect — the normal NextResponse.next() already carries cookies.
     expect(res.headers.get("location")).toBeNull();
     expect(res.cookies.get(ROTATED.name)?.value).toBe(ROTATED.value);
+  });
+});
+
+describe("proxy — dashboard pages need a session", () => {
+  // Read from disk so a new dashboard section fails here until the proxy
+  // protects it.
+  const sections = readdirSync(
+    join(import.meta.dirname, "app", "(dashboard)"),
+    { withFileTypes: true },
+  )
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => `/${entry.name}`);
+
+  it("finds the dashboard sections", () => {
+    expect(sections).toContain("/dashboard");
+  });
+
+  it.each([...sections, "/flows/abc/runs"])(
+    "sends a signed-out visitor of %s to /login",
+    async (path) => {
+      const res = await proxy(new NextRequest(`https://app.test${path}`));
+
+      expect(res.status).toBe(307);
+      expect(new URL(res.headers.get("location")!).pathname).toBe("/login");
+    },
+  );
+
+  it.each(sections)("lets a signed-in user open %s", async (path) => {
+    mockUser = { id: "user-1" };
+
+    const res = await proxy(new NextRequest(`https://app.test${path}`));
+
+    expect(res.headers.get("location")).toBeNull();
   });
 });
 
