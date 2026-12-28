@@ -6,6 +6,7 @@ import {
 } from '@/lib/auth/account'
 import { checkRateLimit, rateLimitResponse, RATE_LIMITS } from '@/lib/rate-limit'
 import { encrypt, decrypt } from '@/lib/whatsapp/encryption'
+import { supabaseAdmin } from '@/lib/ai/admin-client'
 import { validateAiCredentials } from '@/lib/ai/validate'
 import { embedTexts } from '@/lib/ai/embeddings'
 import {
@@ -46,9 +47,10 @@ function readEffort(
  */
 export async function GET() {
   try {
-    const { supabase, accountId } = await getCurrentAccount()
+    const { accountId } = await getCurrentAccount()
 
-    const { data, error } = await supabase
+    // Service role: the API roles can't read either key (migration 059).
+    const { data, error } = await supabaseAdmin()
       .from('ai_configs')
       // `api_key` is selected only to derive `has_key` — it is stripped
       // out below and never returned to the client.
@@ -159,7 +161,7 @@ export async function POST(request: Request) {
     const clearEmbeddingsKey = body.embeddings_api_key === null
 
     // Reuse the stored key when the form didn't send a fresh one.
-    const { data: existing } = await supabase
+    const { data: existing } = await supabaseAdmin()
       .from('ai_configs')
       .select('id, provider, model, vision_model, reasoning_effort, vision_reasoning_effort, api_key')
       .eq('account_id', accountId)
@@ -311,7 +313,7 @@ export async function POST(request: Request) {
     }
 
     if (existing) {
-      const { error: upErr } = await supabase
+      const { error: upErr } = await supabaseAdmin()
         .from('ai_configs')
         .update(encryptedKey ? { ...shared, api_key: encryptedKey } : shared)
         .eq('account_id', accountId)
@@ -323,7 +325,7 @@ export async function POST(request: Request) {
         )
       }
     } else {
-      const { error: insErr } = await supabase.from('ai_configs').insert({
+      const { error: insErr } = await supabaseAdmin().from('ai_configs').insert({
         account_id: accountId,
         created_by: userId,
         api_key: encryptedKey, // guaranteed non-null: rawKey required when no existing row
@@ -352,8 +354,8 @@ export async function POST(request: Request) {
  */
 export async function DELETE() {
   try {
-    const { supabase, accountId } = await requireRole('admin')
-    const { error } = await supabase
+    const { accountId } = await requireRole('admin')
+    const { error } = await supabaseAdmin()
       .from('ai_configs')
       .delete()
       .eq('account_id', accountId)

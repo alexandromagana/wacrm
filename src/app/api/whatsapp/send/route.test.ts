@@ -27,10 +27,14 @@ const CONTACT = {
 
 // Chainable Supabase mock. A fresh builder per `.from()` call tracks whether
 // `.insert()` ran so the terminal resolves to the inserted row for creates
-// and the canned select row otherwise.
-function makeSupabaseMock() {
+// and the canned select row otherwise. Like the database, it keeps the
+// token and the writing of messages from the signed-in user.
+function makeSupabaseMock(role: 'user' | 'service' = 'user') {
   function builder(table: string) {
     let didInsert = false
+    if (role === 'user' && table === 'whatsapp_config') {
+      throw new Error('permission denied for table whatsapp_config')
+    }
 
     const selectResult = () => {
       switch (table) {
@@ -92,6 +96,9 @@ function makeSupabaseMock() {
       b[m] = vi.fn(chain)
     }
     b.insert = vi.fn((payload: Record<string, unknown>) => {
+      if (role === 'user' && table === 'messages') {
+        throw new Error('permission denied for table messages')
+      }
       didInsert = true
       if (table === 'conversations') {
         conversationInserts.push(payload)
@@ -130,16 +137,7 @@ vi.mock('@/lib/supabase/server', () => ({
 }))
 
 vi.mock('@/lib/flows/admin-client', () => ({
-  supabaseAdmin: () => ({
-    from: () => {
-      const b: Record<string, unknown> = {}
-      const chain = () => b
-      for (const m of ['update', 'eq', 'select']) b[m] = vi.fn(chain)
-      b.then = (resolve: (v: unknown) => unknown) =>
-        resolve({ data: null, error: null })
-      return b
-    },
-  }),
+  supabaseAdmin: () => makeSupabaseMock('service'),
 }))
 
 vi.mock('@/lib/whatsapp/encryption', () => ({

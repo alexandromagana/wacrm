@@ -36,6 +36,7 @@ import {
 } from '@/lib/whatsapp/interactive';
 import { decrypt, encrypt, isLegacyFormat } from '@/lib/whatsapp/encryption';
 import { supabaseAdmin } from '@/lib/flows/admin-client';
+import { readWhatsAppConfig } from '@/lib/whatsapp/account-config';
 import {
   sanitizePhoneForMeta,
   isValidE164,
@@ -249,11 +250,7 @@ export async function sendMessageToConversation(
   }
 
   // WhatsApp config, account-scoped.
-  const { data: config, error: configError } = await db
-    .from('whatsapp_config')
-    .select('*')
-    .eq('account_id', accountId)
-    .single();
+  const { data: config, error: configError } = await readWhatsAppConfig(accountId);
 
   if (configError || !config) {
     throw new SendMessageError(
@@ -267,7 +264,7 @@ export async function sendMessageToConversation(
 
   // Self-heal legacy CBC ciphertexts. Fire-and-forget; idempotent.
   if (isLegacyFormat(config.access_token)) {
-    void db
+    void supabaseAdmin()
       .from('whatsapp_config')
       .update({ access_token: encrypt(accessToken) })
       .eq('id', config.id)
@@ -488,7 +485,9 @@ export async function sendMessageToConversation(
           : templateRow.header_media_url) || null
       : null;
 
-  const { data: messageRecord, error: msgError } = await db
+  // Only the server writes messages (migration 059). The conversation was
+  // loaded above by account, so this can't land in someone else's.
+  const { data: messageRecord, error: msgError } = await supabaseAdmin()
     .from('messages')
     .insert({
       conversation_id: conversationId,

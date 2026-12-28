@@ -5,6 +5,7 @@ import {
   rateLimitResponse,
   RATE_LIMITS,
 } from '@/lib/rate-limit';
+import { supabaseAdmin } from '@/lib/ai/admin-client';
 import { loadAiConfig } from '@/lib/ai/config';
 import {
   buildExtraction,
@@ -375,7 +376,7 @@ export async function POST(request: Request) {
       // key at all — no vision call, so no config needed.
       readings.push(...manualReadings.map(buildExtraction));
     } else {
-      const aiConfig = await loadAiConfig(supabase, accountId, {
+      const aiConfig = await loadAiConfig(supabaseAdmin(), accountId, {
         requireActive: false,
       });
       if (!aiConfig) {

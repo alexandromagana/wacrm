@@ -1,6 +1,7 @@
 import { NextResponse, after } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { supabaseAdmin } from '@/lib/ai/admin-client'
+import { readWhatsAppConfig } from '@/lib/whatsapp/account-config'
 import { decrypt } from '@/lib/whatsapp/encryption'
 import {
   fetchInboundMediaFromMeta,
@@ -77,11 +78,7 @@ export async function GET(
     // No copy yet — the file arrived before inbound media was archived,
     // or the webhook's copy failed. Only Meta has it now, and only until
     // 7 days after it arrived.
-    const { data: config, error: configError } = await supabase
-      .from('whatsapp_config')
-      .select('*')
-      .eq('account_id', accountId)
-      .single()
+    const { data: config, error: configError } = await readWhatsAppConfig(accountId)
 
     if (configError || !config) {
       return NextResponse.json(
