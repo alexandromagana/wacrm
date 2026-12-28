@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
 import { migrationsDir, splitStatements } from './migration-statements'
 
 // What the database allows once every migration has run, for the gaps
-// 056 closed. Like function-grants.test.ts, the migrations are replayed
+// 056, 057 and 058 closed. Like function-grants.test.ts, the migrations are replayed
 // from their text, so a later one that reopens a gap fails here.
 //
 // Statements built inside a DO block are not seen: write foreign keys
@@ -41,9 +41,43 @@ const NOT_CHECKED_ON_JOIN = [
   'lifecycle_actions',
 ]
 
+// Links between two tables that have an account_id each, where the
+// foreign key does not compare them. A new link carries the account, or
+// goes here with a reason.
+const LINKS_WITHOUT_ACCOUNT = [
+  // Checked by a trigger.
+  'deals.assigned_to',
+  'deals.pipeline_id',
+  // Its text and its account are its own; nothing is read through the
+  // document.
+  'ai_knowledge_chunks.document_id',
+  // Written by the server only.
+  'ai_receipt_readings.contact_id',
+  'ai_receipt_readings.conversation_id',
+  'ai_shadow_runs.conversation_id',
+  'ai_usage_log.conversation_id',
+  'automation_logs.automation_id',
+  'automation_logs.contact_id',
+  'automation_pending_executions.automation_id',
+  'automation_pending_executions.contact_id',
+  'automation_pending_executions.log_id',
+  'deal_stage_events.deal_id',
+  'flow_runs.contact_id',
+  'flow_runs.conversation_id',
+  'flow_runs.flow_id',
+  'lifecycle_actions.contact_id',
+  'lifecycle_actions.conversation_id',
+  'lifecycle_actions.deal_id',
+  'notifications.contact_id',
+  'notifications.conversation_id',
+]
+
 type ForeignKey = {
   table: string
+  // The linking one. In a key that carries the account, account_id comes
+  // second.
   column: string
+  withAccount: boolean
   references: string
   onDelete: string
 }
@@ -76,7 +110,7 @@ function foreignKey(
   definition: string,
 ): [string, ForeignKey] | null {
   const match =
-    /^(?:constraint (\w+) )?foreign key ?\((\w+)\) references ([\w.]+)(.*)$/.exec(
+    /^(?:constraint (\w+) )?foreign key ?\((\w+)(?:, ?\w+)*\) references ([\w.]+)(.*)$/.exec(
       definition,
     ) ?? /^()(\w+) .*?\breferences ([\w.]+)(.*)$/.exec(definition)
   if (!match) return null
@@ -88,6 +122,9 @@ function foreignKey(
     {
       table,
       column,
+      withAccount: /^[^(]*\((\w+), ?account_id\) references [\w.]+ ?\(id, ?account_id\)/.test(
+        definition,
+      ),
       references: bare(references),
       onDelete: onDelete?.[1] ?? 'no action',
     },
@@ -150,13 +187,22 @@ function lastTrigger(name: string): string | undefined {
   return statements.filter((statement) => trigger.test(statement)).at(-1)
 }
 
-// The last statement to grant or revoke a privilege to signed-in users.
-function lastGrant(privilege: string, table: string): string | undefined {
+// splitStatements blanks out strings: read the roles from the source.
+function triggerSource(name: string): string | undefined {
+  const trigger = new RegExp(`CREATE TRIGGER ${name}\\b[^;]*;`, 'gi')
+  return migrations.flatMap((sql) => sql.match(trigger) ?? []).at(-1)
+}
+
+// Every statement that grants or revokes a privilege to signed-in users.
+function grants(privilege: string, table: string): string[] {
   const grant = new RegExp(
     `^(?:grant|revoke) .*\\b(?:${privilege}|all)\\b.* on (?:table )?(?:public\\.)?${table} (?:to|from) .*\\bauthenticated\\b`,
   )
-  return statements.filter((statement) => grant.test(statement)).at(-1)
+  return statements.filter((statement) => grant.test(statement))
 }
+
+const lastGrant = (privilege: string, table: string) =>
+  grants(privilege, table).at(-1)
 
 describe('foreign keys', () => {
   const fks = replayForeignKeys()
@@ -186,9 +232,41 @@ describe('foreign keys', () => {
     expect(fks).toContainEqual({
       table: 'deals',
       column: 'conversation_id',
+      withAccount: true,
       references: 'conversations',
       onDelete: 'set null',
     })
+  })
+
+  it('carry the account wherever both rows have one', () => {
+    const accountTables = new Set(to('accounts').map((fk) => fk.table))
+    const loose = fks
+      .filter(
+        (fk) =>
+          accountTables.has(fk.table) &&
+          accountTables.has(fk.references) &&
+          !fk.withAccount,
+      )
+      .map((fk) => `${fk.table}.${fk.column}`)
+    expect(loose.sort()).toEqual([...LINKS_WITHOUT_ACCOUNT].sort())
+  })
+
+  it('clear only the link when a key that carries the account is set null', () => {
+    // A bare SET NULL would clear account_id too, which is NOT NULL: the
+    // contact could not be deleted.
+    const composite = statements.flatMap(
+      (statement) =>
+        statement.match(
+          /foreign key ?\(\w+, ?account_id\) references [^()]+\([^()]*\) on delete (?:cascade|set null(?: ?\(\w+\))?)/g,
+        ) ?? [],
+    )
+    expect(composite).toHaveLength(fks.filter((fk) => fk.withAccount).length)
+    for (const key of composite) {
+      const column = /foreign key ?\((\w+)/.exec(key)?.[1]
+      expect(key).toMatch(
+        new RegExp(`on delete (?:cascade|set null ?\\(${column}\\))$`),
+      )
+    }
   })
 
   it('cover every account table that joining another account checks', () => {
@@ -273,6 +351,17 @@ describe('account_invitations', () => {
     )
   })
 
+  it('keep the token hash out of reach of the API roles', () => {
+    const [revoke, grant] = grants('select', 'account_invitations').slice(-2)
+    expect(revoke).toBe(
+      'revoke select on account_invitations from anon, authenticated',
+    )
+    expect(grant).toMatch(
+      /^grant select \([^)]+\) on account_invitations to authenticated$/,
+    )
+    expect(grant).not.toContain('token_hash')
+  })
+
   it('are signed by the database, not by the client', () => {
     expect(lastTrigger('sign_account_invitation')).toBe(
       'create trigger sign_account_invitation before insert on public.account_invitations for each row execute function public.sign_account_invitation()',
@@ -286,15 +375,7 @@ describe('account_invitations', () => {
     expect(lastTrigger('void_invitations_of_former_admin')).toMatch(
       /^create trigger \w+ after update on public\.profiles for each row when/,
     )
-    // splitStatements blanks out strings: read the roles from the source.
-    const source = migrations
-      .flatMap(
-        (sql) =>
-          sql.match(
-            /CREATE TRIGGER void_invitations_of_former_admin\b[^;]*;/gi,
-          ) ?? [],
-      )
-      .at(-1)
+    const source = triggerSource('void_invitations_of_former_admin')
     expect(source).toMatch(/OLD\.account_role IN \('owner', 'admin'\)/)
     expect(source).toMatch(/NEW\.account_id IS DISTINCT FROM OLD\.account_id/)
     expect(source).toMatch(/NEW\.account_role NOT IN \('owner', 'admin'\)/)
@@ -304,6 +385,155 @@ describe('account_invitations', () => {
     expect(body).toMatch(/created_by_user_id = OLD\.user_id/)
     // The used ones are the record of who came in.
     expect(body).toMatch(/accepted_at IS NULL/)
+  })
+})
+
+describe('api_keys and webhook_endpoints', () => {
+  it('stop when their author loses the admin role', () => {
+    expect(lastTrigger('stop_access_of_former_admin')).toMatch(
+      /^create trigger \w+ after update on public\.profiles for each row when/,
+    )
+    // The same moment that voids their invitations.
+    const when = (source?: string) =>
+      /WHEN \(([\s\S]*)\)\s+EXECUTE/.exec(source ?? '')?.[1]
+    expect(when(triggerSource('stop_access_of_former_admin'))).toBe(
+      when(triggerSource('void_invitations_of_former_admin')),
+    )
+
+    const body = lastBody('stop_access_of_former_admin')
+    expect(body).toMatch(/UPDATE api_keys\s+SET revoked_at = NOW\(\)/)
+    expect(body).toMatch(/UPDATE webhook_endpoints\s+SET is_active = FALSE/)
+    expect(body.match(/created_by = OLD\.user_id/g)).toHaveLength(2)
+  })
+
+  it.each(['api_keys', 'webhook_endpoints'])(
+    'stop when the login of their author is deleted: %s',
+    (table) => {
+      expect(statements).toContain(
+        `create trigger stop_access_without_author before update on public.${table} for each row when (old.created_by is not null and new.created_by is null) execute function public.stop_access_without_author()`,
+      )
+      expect(lastBody('stop_access_without_author')).toContain(
+        table === 'api_keys'
+          ? 'NEW.revoked_at := COALESCE(NEW.revoked_at, NOW());'
+          : 'NEW.is_active := FALSE;',
+      )
+    },
+  )
+
+  it('are signed by the database, not by the client', () => {
+    expect(lastTrigger('sign_api_key')).toBe(
+      'create trigger sign_api_key before insert on public.api_keys for each row execute function public.sign_api_key()',
+    )
+    const body = lastBody('sign_api_key')
+    expect(body).toMatch(/current_user IN \('anon', 'authenticated'\)/)
+    expect(body).toMatch(/NEW\.created_by := auth\.uid\(\)/)
+    expect(body).toMatch(
+      /WHERE user_id = NEW\.created_by\s+AND account_id = NEW\.account_id\s+AND account_role IN \('owner', 'admin'\)\s+FOR SHARE;\s+IF NOT FOUND THEN\s+RAISE EXCEPTION/,
+    )
+
+    // The app writes webhooks with the service role only.
+    for (const privilege of ['insert', 'update']) {
+      expect(lastGrant(privilege, 'webhook_endpoints')).toBe(
+        'revoke insert, update on webhook_endpoints from anon, authenticated',
+      )
+    }
+  })
+
+  it('let a signed-in user revoke a key and nothing else', () => {
+    expect(grants('update', 'api_keys').slice(-2)).toEqual([
+      'revoke update on api_keys from anon, authenticated',
+      'grant update (revoked_at) on api_keys to authenticated',
+    ])
+    expect(lastTrigger('keep_api_key_revoked')).toBe(
+      'create trigger keep_api_key_revoked before update on public.api_keys for each row when (old.revoked_at is not null and new.revoked_at is null) execute function public.keep_api_key_revoked()',
+    )
+    expect(lastBody('keep_api_key_revoked')).toMatch(
+      /IF current_user IN \('anon', 'authenticated'\) THEN\s+RAISE EXCEPTION/,
+    )
+  })
+})
+
+describe('a member who leaves', () => {
+  it('is taken off their chats, deals and hand-offs', () => {
+    expect(lastTrigger('release_work_of_former_member')).toBe(
+      'create trigger release_work_of_former_member after update on public.profiles for each row when (new.account_id is distinct from old.account_id) execute function public.release_work_of_former_member()',
+    )
+    const body = lastBody('release_work_of_former_member')
+    // The bot answers chats that have nobody assigned.
+    expect(body).toMatch(
+      /assigned_agent_id = NULL,\s+ai_autoreply_disabled = TRUE/,
+    )
+    expect(body).toMatch(/SET assigned_to = NULL/)
+    expect(body).toMatch(/SET handoff_agent_id = NULL/)
+    expect(body).toMatch(/DELETE FROM notifications/)
+    expect(body.match(/account_id = OLD\.account_id/g)).toHaveLength(4)
+  })
+})
+
+describe('links between rows', () => {
+  it.each([
+    [
+      'contact_tags',
+      'before insert or update on',
+      ['t.account_id = c.account_id', 't.id = NEW.tag_id'],
+    ],
+    [
+      'contact_custom_values',
+      'before insert or update of contact_id, custom_field_id on',
+      ['f.account_id = c.account_id', 'f.id = NEW.custom_field_id'],
+    ],
+    [
+      'broadcast_recipients',
+      'before insert or update of contact_id, broadcast_id on',
+      ['b.account_id = c.account_id', 'b.id = NEW.broadcast_id'],
+    ],
+    [
+      'messages',
+      'before insert or update of reply_to_message_id on',
+      ['m.conversation_id = NEW.conversation_id'],
+    ],
+    [
+      'deals',
+      'before insert or update of account_id, pipeline_id, stage_id on',
+      [
+        'p.id = s.pipeline_id',
+        'p.id = NEW.pipeline_id',
+        'p.account_id = NEW.account_id',
+      ],
+    ],
+  ])(
+    'stay inside the account without a key to check it: %s',
+    (table, when, conditions) => {
+      const trigger = statements
+        .filter((statement) =>
+          new RegExp(
+            `^(?:create|drop) trigger (?:if exists )?require_same_account\\b.* on public\\.${table}\\b`,
+          ).test(statement),
+        )
+        .at(-1)
+      expect(trigger).toContain(
+        `create trigger require_same_account ${when} public.${table} for each row`,
+      )
+
+      const body = lastBody('require_same_account')
+      const check = new RegExp(
+        `WHEN '${table}' THEN\\s+v_same := (EXISTS[^;]*);`,
+      ).exec(body)?.[1]
+      for (const condition of conditions) expect(check).toContain(condition)
+      expect(body).toMatch(/IF NOT v_same THEN\s+RAISE EXCEPTION/)
+    },
+  )
+
+  it.each([
+    ['conversations', 'assigned_agent_id'],
+    ['deals', 'assigned_to'],
+  ])('assign %s to members only', (table, column) => {
+    expect(statements).toContain(
+      `create trigger keep_assignee_in_account before insert or update of ${column} on public.${table} for each row when (new.${column} is not null) execute function public.keep_assignee_in_account()`,
+    )
+    expect(lastBody('keep_assignee_in_account')).toContain(
+      `NEW.${column} :=`,
+    )
   })
 })
 
