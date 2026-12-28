@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
 import { migrationsDir, splitStatements } from './migration-statements'
 
 // What the database allows once every migration has run, for the gaps
-// 056, 057 and 058 closed. Like function-grants.test.ts, the migrations are replayed
+// 056 to 059 closed. Like function-grants.test.ts, the migrations are replayed
 // from their text, so a later one that reopens a gap fails here.
 //
 // Statements built inside a DO block are not seen: write foreign keys
@@ -80,6 +80,15 @@ type ForeignKey = {
   withAccount: boolean
   references: string
   onDelete: string
+}
+
+// Encrypted or hashed, and still nobody's business: only the server reads
+// them, with the service role.
+const SECRETS: Record<string, string[]> = {
+  whatsapp_config: ['access_token', 'verify_token'],
+  ai_configs: ['api_key', 'embeddings_api_key'],
+  webhook_endpoints: ['secret'],
+  api_keys: ['key_hash'],
 }
 
 const bare = (name: string) => name.replace(/^public\./, '')
@@ -546,6 +555,181 @@ describe('accounts.owner_user_id', () => {
     const body = lastBody('enforce_account_owner_column')
     expect(body).toMatch(/NEW\.owner_user_id IS DISTINCT FROM OLD\.owner_user_id/)
     expect(body).toMatch(/current_user IN \('anon', 'authenticated'\)/)
+  })
+})
+
+describe('tables only the server writes', () => {
+  // The app's code goes with these: see `the app` below.
+  it.each(['messages', 'message_reactions'])('%s', (table) => {
+    for (const privilege of ['insert', 'update', 'delete']) {
+      expect(lastGrant(privilege, table)).toBe(
+        `revoke insert, update, delete on ${table} from anon, authenticated`,
+      )
+    }
+  })
+
+  it.each(['whatsapp_config', 'ai_configs'])('%s', (table) => {
+    for (const privilege of ['insert', 'update', 'delete']) {
+      expect(lastGrant(privilege, table)).toBe(
+        `revoke select, insert, update, delete on ${table} from anon, authenticated`,
+      )
+    }
+  })
+})
+
+describe('secrets', () => {
+  it.each(Object.entries(SECRETS))(
+    'of %s are not granted to signed-in users',
+    (table, secrets) => {
+      const [revoke, grant] = grants('select', table).slice(-2)
+      expect(revoke).toMatch(
+        new RegExp(`^revoke select\\b.* on ${table} from anon, authenticated$`),
+      )
+      const columns = /^grant select \(([^)]+)\) on \w+ to authenticated$/.exec(
+        grant,
+      )
+      expect(columns).not.toBeNull()
+      const granted = splitList(columns![1])
+      expect(granted).toContain('account_id')
+      for (const secret of secrets) expect(granted).not.toContain(secret)
+    },
+  )
+})
+
+describe('files', () => {
+  // splitStatements blanks out strings: read the policies from the source.
+  const policies = new Map<string, string>()
+  for (const sql of migrations) {
+    const policy =
+      /(CREATE|DROP) POLICY (?:IF EXISTS )?"([^"]+)"\s+ON storage\.objects\b([^;]*);/gi
+    for (const [, verb, name, body] of sql.matchAll(policy)) {
+      if (verb.toUpperCase() === 'DROP') policies.delete(name)
+      else policies.set(name, body)
+    }
+  }
+
+  it.each([
+    ['chat-media', 'agent', 'agent'],
+    ['flow-media', 'agent', 'agent'],
+    ['quote-assets', 'agent', 'admin'],
+  ])('of %s: %s uploads, %s replaces and deletes', (bucket, upload, change) => {
+    const writes = [...policies.values()].filter(
+      (body) =>
+        body.includes(`'${bucket}'`) && !/FOR SELECT\b/i.test(body),
+    )
+    const roles = Object.fromEntries(
+      writes.map((body) => [
+        /FOR (\w+)/i.exec(body)?.[1].toUpperCase(),
+        /AND public\.is_account_member\(p\.account_id, '(\w+)'\)/.exec(body)?.[1],
+      ]),
+    )
+    expect(writes).toHaveLength(3)
+    expect(roles).toEqual({ INSERT: upload, UPDATE: change, DELETE: change })
+    // One condition, all of it required.
+    for (const body of writes) expect(body).not.toMatch(/\bOR\b/i)
+  })
+})
+
+describe('accounts', () => {
+  it('let an admin edit the name and the currency only', () => {
+    expect(grants('update', 'accounts').slice(-2)).toEqual([
+      'revoke update on accounts from anon, authenticated',
+      'grant update (name, default_currency) on accounts to authenticated',
+    ])
+  })
+})
+
+// The other half of 059: a call the database now refuses to a signed-in
+// user has to go out with the service role. Nothing else would notice, as
+// it only fails when somebody uses it on a database with 059.
+describe('the app', () => {
+  // Shared code that takes its client as an argument, and is only ever
+  // given the service role. Check every caller before adding a file.
+  const GIVEN_THE_SERVICE_ROLE = [
+    'app/api/v1/webhooks/[id]/route.ts',
+    'app/api/v1/webhooks/route.ts',
+    'lib/ai/config.ts',
+    'lib/ai/inbound-buffer.ts',
+    'lib/automations/meta-send.ts',
+    'lib/flows/meta-send.ts',
+    'lib/webhooks/deliver.ts',
+    'lib/whatsapp/broadcast-core.ts',
+  ]
+  const WRITTEN_BY_THE_SERVER = [
+    'messages',
+    'message_reactions',
+    'whatsapp_config',
+    'ai_configs',
+    'webhook_endpoints',
+  ]
+
+  const src = path.resolve(migrationsDir, '../../src')
+  const files = fs
+    .readdirSync(src, { recursive: true, encoding: 'utf8' })
+    .filter((file) => /\.tsx?$/.test(file) && !/\.test\.tsx?$/.test(file))
+    .map((file) => ({
+      file: file.split(path.sep).join('/'),
+      code: fs
+        .readFileSync(path.join(src, file), 'utf8')
+        .replace(/^\s*\/\/.*$/gm, ''),
+    }))
+
+  // Every `<client>.from('<table>').<method>(<args>`.
+  const calls = files.flatMap(({ file, code }) =>
+    [
+      ...code.matchAll(
+        /([\w.]+(?:\(\))?)\s*\.from\(\s*['"](\w+)['"]\s*\)\s*\.(\w+)\(([^)]*)/g,
+      ),
+    ].map(([, client, table, method, args]) => ({
+      file,
+      client,
+      table,
+      method,
+      args: args.trim(),
+    })),
+  )
+
+  // `select(SAFE_COLUMNS)`: the list is a constant, here or imported.
+  function columns(file: string, args: string): string {
+    const name = /^[A-Z_]+$/.exec(args)?.[0]
+    if (!name) return args
+    const define = new RegExp(`\\bconst ${name} =\\s*(['"][^'"]+['"])`)
+    const own = files.filter((f) => f.file === file)
+    return (
+      [...own, ...files].map((f) => define.exec(f.code)?.[1]).find(Boolean) ?? ''
+    )
+  }
+
+  function needsServiceRole(call: (typeof calls)[number]) {
+    if (call.method !== 'select') {
+      return WRITTEN_BY_THE_SERVER.includes(call.table)
+    }
+    const secrets = SECRETS[call.table]
+    if (!secrets) return false
+    const list = columns(call.file, call.args)
+    // Every column, or a list this can't follow, may include a secret.
+    if (!/^['"][^*'"]+['"]/.test(list)) return true
+    return secrets.some((secret) => new RegExp(`\\b${secret}\\b`).test(list))
+  }
+
+  it('uses the service role where the database asks for it', () => {
+    const needed = calls.filter(needsServiceRole)
+    expect(needed.length).toBeGreaterThan(30)
+    expect([
+      ...new Set(
+        needed
+          .filter((call) => call.client !== 'supabaseAdmin()')
+          .map((call) => call.file),
+      ),
+    ].sort()).toEqual(GIVEN_THE_SERVICE_ROLE)
+  })
+
+  it('never hands the signed-in user to the code that reads the AI keys', () => {
+    for (const { file, code } of files) {
+      expect(code, file).not.toMatch(
+        /load(?:AiConfig|EmbeddingsKey)\(\s*(?:supabase|createClient\(\))\s*,/,
+      )
+    }
   })
 })
 
