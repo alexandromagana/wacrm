@@ -9,6 +9,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 const h = vi.hoisted(() => ({
   user: { id: 'user-1' } as { id: string } | null,
   configLoads: 0,
+  admin: { role: 'service', from: vi.fn() },
   readInboundMedia: vi.fn(),
   storeInboundMedia: vi.fn(),
   fetchInboundMediaFromMeta: vi.fn(),
@@ -25,26 +26,18 @@ vi.mock('@/lib/supabase/server', () => ({
     auth: {
       getUser: async () => ({ data: { user: h.user }, error: null }),
     },
-    from: (table: string) => {
-      if (table === 'whatsapp_config') h.configLoads++
-      const result =
+    // The database refuses a signed-in user the token (migration 059).
+    from: (table: string) =>
+      row(
         table === 'profiles'
           ? { data: { account_id: 'acct-1' }, error: null }
-          : { data: { access_token: 'enc-token' }, error: null }
-      const chain = {
-        select: () => chain,
-        eq: () => chain,
-        maybeSingle: async () => result,
-        single: async () => result,
-      }
-      return chain
-    },
+          : { data: null, error: { code: '42501' } },
+      ),
   }),
 }))
 
-vi.mock('@/lib/ai/admin-client', () => ({
-  supabaseAdmin: () => ({ role: 'service' }),
-}))
+vi.mock('@/lib/ai/admin-client', () => ({ supabaseAdmin: () => h.admin }))
+vi.mock('@/lib/flows/admin-client', () => ({ supabaseAdmin: () => h.admin }))
 
 vi.mock('@/lib/whatsapp/encryption', () => ({
   decrypt: (value: string) => `decrypted:${value}`,
@@ -61,6 +54,15 @@ import { GET } from './route'
 
 const MEDIA_ID = '1037543291543636'
 
+function row(result: { data: unknown; error: unknown }) {
+  const chain = {
+    select: () => chain,
+    eq: () => chain,
+    maybeSingle: async () => result,
+  }
+  return chain
+}
+
 function get(mediaId: string) {
   return GET(new Request(`http://localhost/api/whatsapp/media/${mediaId}`), {
     params: Promise.resolve({ mediaId }),
@@ -70,6 +72,10 @@ function get(mediaId: string) {
 beforeEach(() => {
   h.user = { id: 'user-1' }
   h.configLoads = 0
+  h.admin.from.mockImplementation((table: string) => {
+    if (table === 'whatsapp_config') h.configLoads++
+    return row({ data: { access_token: 'enc-token' }, error: null })
+  })
   h.readInboundMedia.mockResolvedValue(null)
   h.fetchInboundMediaFromMeta.mockResolvedValue({
     bytes: Buffer.from('%PDF-1.7'),
@@ -114,7 +120,7 @@ describe('GET /api/whatsapp/media/[mediaId]', () => {
     expect(h.after).toHaveBeenCalledTimes(1)
     await h.after.mock.calls[0][0]()
     expect(h.storeInboundMedia).toHaveBeenCalledWith({
-      db: { role: 'service' },
+      db: h.admin,
       accountId: 'acct-1',
       mediaId: MEDIA_ID,
       bytes: Buffer.from('%PDF-1.7'),

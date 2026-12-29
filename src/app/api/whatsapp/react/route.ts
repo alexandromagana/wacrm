@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { requireRole, toErrorResponse } from '@/lib/auth/account';
 import { sendReactionMessage } from '@/lib/whatsapp/meta-api';
+import { supabaseAdmin } from '@/lib/flows/admin-client';
+import { readWhatsAppConfig } from '@/lib/whatsapp/account-config';
 import { decrypt } from '@/lib/whatsapp/encryption';
 import { sanitizePhoneForMeta } from '@/lib/whatsapp/phone-utils';
 import {
@@ -118,11 +120,7 @@ export async function POST(request: Request) {
     }
 
     // WhatsApp config + access token. Account-scoped post-multi-user.
-    const { data: config, error: configError } = await supabase
-      .from('whatsapp_config')
-      .select('phone_number_id, access_token')
-      .eq('account_id', accountId)
-      .single();
+    const { data: config, error: configError } = await readWhatsAppConfig(accountId);
 
     if (configError || !config) {
       return NextResponse.json(
@@ -152,9 +150,11 @@ export async function POST(request: Request) {
       );
     }
 
-    // Mirror into DB. Empty emoji = removal.
+    // Mirror into DB. Empty emoji = removal. Only the server writes
+    // reactions (migration 059); the lookups above already proved the
+    // message is in the caller's account.
     if (emoji === '') {
-      const { error: delError } = await supabase
+      const { error: delError } = await supabaseAdmin()
         .from('message_reactions')
         .delete()
         .eq('message_id', targetMessage.id)
@@ -171,7 +171,7 @@ export async function POST(request: Request) {
     } else {
       // Upsert. The unique constraint (message_id, actor_type, actor_id)
       // lets us swap emoji in a single statement.
-      const { error: upsertError } = await supabase.from('message_reactions').upsert(
+      const { error: upsertError } = await supabaseAdmin().from('message_reactions').upsert(
         {
           message_id: targetMessage.id,
           conversation_id: targetMessage.conversation_id,

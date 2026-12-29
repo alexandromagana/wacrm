@@ -28,8 +28,9 @@ const CONFIG_COLUMNS =
  * (mismatched `ENCRYPTION_KEY`), so that distinct failure surfaces
  * rather than looking like "not configured".
  *
- * Works with any client: pass the RLS-scoped SSR client from a
- * dashboard route, or the service-role admin client from the webhook.
+ * Pass the service-role client: a signed-in user's can't read the keys
+ * (migration 059). Row level security doesn't run then, so `accountId`
+ * has to come from the caller's own session or from the webhook's lookup.
  */
 export async function loadAiConfig(
   db: SupabaseClient,
@@ -105,7 +106,8 @@ export async function loadAiConfig(
  * Returns `{ key, corrupt }`: `key` is null when there's no key OR it
  * can't be decrypted; `corrupt` distinguishes those cases so callers can
  * warn ("a key is set but unusable") rather than silently indexing
- * lexical-only and reporting success.
+ * lexical-only and reporting success. Needs the service-role client, as
+ * `loadAiConfig` does.
  */
 export async function loadEmbeddingsKey(
   db: SupabaseClient,
@@ -116,6 +118,9 @@ export async function loadEmbeddingsKey(
     .select('embeddings_api_key')
     .eq('account_id', accountId)
     .maybeSingle()
+  // Not silent: without the key the document is indexed for keyword search
+  // only, and nothing else would say why.
+  if (error) console.error('[ai config] embeddings key read failed:', error)
   if (error || !data?.embeddings_api_key) return { key: null, corrupt: false }
   try {
     return { key: decrypt(data.embeddings_api_key), corrupt: false }

@@ -170,12 +170,16 @@ vi.mock('@/lib/rate-limit', () => ({
   RATE_LIMITS: { quoteGenerate: {}, quoteGenerateAccount: {} },
 }));
 
+vi.mock('@/lib/ai/admin-client', () => ({
+  supabaseAdmin: () => ({ role: 'service' }),
+}));
+
 vi.mock('@/lib/ai/config', () => ({
-  loadAiConfig: vi.fn(async () => ({
-    provider: 'anthropic',
-    visionModel: 'claude-x',
-    apiKey: 'k',
-  })),
+  // The signed-in user can't read the key (migration 059).
+  loadAiConfig: vi.fn(async (db: { role?: string }) => {
+    if (db.role !== 'service') throw new Error('permission denied');
+    return { provider: 'anthropic', visionModel: 'claude-x', apiKey: 'k' };
+  }),
 }));
 
 vi.mock('@/lib/ai/receipt', async (importOriginal) => {

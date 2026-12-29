@@ -107,7 +107,10 @@ export function WhatsAppConfig() {
       // remains accurate.
       const { data, error } = await supabase
         .from('whatsapp_config')
-        .select('*')
+        // By name: the browser can't read the tokens, so '*' is refused.
+        .select(
+          'id, user_id, phone_number_id, waba_id, status, connected_at, registered_at, subscribed_apps_at, last_registration_error',
+        )
         .eq('account_id', acctId)
         .maybeSingle();
 
