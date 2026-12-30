@@ -47,10 +47,13 @@ export function InboxStatTiles({
     return { active, unread, pending, suggested };
   }, [conversations]);
 
+  // Colour only where the count is a state: unread is the accent (it
+  // is the one to act on), pending is waiting (warning). Active and
+  // stale are plain totals.
   const tiles: { key: StatTileFilter; dot: string }[] = [
-    { key: "active", dot: "bg-sky-400" },
+    { key: "active", dot: "bg-muted-foreground" },
     { key: "unread", dot: "bg-primary" },
-    { key: "pending", dot: "bg-amber-400" },
+    { key: "pending", dot: "bg-warning" },
     { key: "suggested", dot: "bg-muted-foreground" },
   ];
 

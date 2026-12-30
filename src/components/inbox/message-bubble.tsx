@@ -71,7 +71,7 @@ function StatusIcon({
               : t("failedGeneric")
           }
         >
-          <CircleX className="h-3 w-3 text-red-400" />
+          <CircleX className="h-3 w-3 text-danger" />
         </span>
       );
     default:

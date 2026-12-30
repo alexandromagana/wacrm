@@ -318,7 +318,7 @@ function LostColumn({
         aria-label={t("showLost")}
         className="flex w-12 shrink-0 snap-start flex-col items-center gap-3 rounded-xl border border-dashed border-border bg-card/40 py-4 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
       >
-        <span className="rounded-full bg-red-500/15 px-2 py-0.5 text-[11px] font-semibold text-red-400">
+        <span className="rounded-full bg-danger/15 px-2 py-0.5 text-[11px] font-semibold text-danger">
           {deals.length}
         </span>
         <span className="text-xs font-semibold [writing-mode:vertical-rl]">
@@ -330,7 +330,7 @@ function LostColumn({
 
   return (
     <div className="flex w-[85vw] min-w-[260px] max-w-[320px] shrink-0 snap-start flex-col rounded-xl border border-dashed border-border bg-card/40 p-4 lg:w-auto lg:max-w-none lg:flex-1 lg:basis-[260px] lg:shrink lg:snap-none">
-      <div className="-mx-4 -mt-4 h-[3px] rounded-t-xl bg-red-400/60" />
+      <div className="-mx-4 -mt-4 h-[3px] rounded-t-xl bg-danger/60" />
       <div className="flex items-center justify-between gap-2 pt-3">
         <h3 className="truncate text-sm font-semibold text-foreground">{t("lostColumn")}</h3>
         <div className="flex shrink-0 items-center gap-1">

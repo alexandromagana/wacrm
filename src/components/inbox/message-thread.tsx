@@ -1003,7 +1003,10 @@ export function MessageThread({
             variant="outline"
             className={cn(
               "ml-1 hidden gap-1 border-border text-[10px] sm:inline-flex sm:ml-2",
-              sessionInfo.expired ? "text-red-400" : "text-primary"
+              // Same reading as the list and the dashboard queue: green
+              // while a free-form reply can go out, amber once only a
+              // template will.
+              sessionInfo.expired ? "text-warning" : "text-success"
             )}
           >
             <Clock className="h-3 w-3" />

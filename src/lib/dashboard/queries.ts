@@ -1,5 +1,11 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import {
+  buildReplyQueue,
+  summarizeFollowUps,
+  type FollowUpDealRow,
+  type ReplyQueueRow,
+} from './attention'
+import {
   daysAgoStart,
   DOW_SHORT_MON_FIRST,
   lastNDayKeys,
@@ -10,9 +16,12 @@ import {
 import type {
   ActivityItem,
   ConversationsSeriesPoint,
+  FollowUpSummary,
+  HealthSummary,
   MetricsBundle,
   PipelineDonutData,
   PipelineStageSlice,
+  ReplyQueue,
   ResponseTimeBucket,
   ResponseTimeSummary,
 } from './types'
@@ -389,10 +398,114 @@ export async function loadActivity(db: DB, limit = 20): Promise<ActivityItem[]> 
       kind: 'automation',
       text: `Automation "${autoName}" ${l.status === 'failed' ? 'failed for' : 'triggered for'} ${who}`,
       at: l.created_at,
+      failed: l.status === 'failed',
     })
   }
 
   return items
     .sort((a, b) => (a.at > b.at ? -1 : a.at < b.at ? 1 : 0))
     .slice(0, limit)
+}
+
+// --- 6. Reply queue ----------------------------------------------------
+
+export async function loadReplyQueue(db: DB): Promise<ReplyQueue> {
+  const [convRes, profilesRes] = await Promise.all([
+    db
+      .from('conversations')
+      .select(
+        'id, assigned_agent_id, last_customer_message_at, last_message_text, ai_autoreply_disabled, ai_handoff_summary, contact:contacts(name, phone), messages(sender_type, created_at)',
+        { count: 'exact' },
+      )
+      .neq('status', 'closed')
+      // Only each thread's newest message: that is all "who spoke
+      // last" needs, and it keeps the payload one row per thread.
+      .order('created_at', { referencedTable: 'messages', ascending: false })
+      .limit(1, { referencedTable: 'messages' }),
+    db.from('profiles').select('user_id, full_name'),
+  ])
+  if (convRes.error) throw convRes.error
+
+  // Names are a nicety for the owner column; without them the row
+  // still says it has an owner, so a failed lookup isn't fatal.
+  const agentNames: Record<string, string> = {}
+  for (const p of (profilesRes.data ?? []) as { user_id: string; full_name: string | null }[]) {
+    if (p.full_name) agentNames[p.user_id] = p.full_name
+  }
+
+  const rows = (convRes.data ?? []) as unknown as ReplyQueueRow[]
+  return {
+    items: buildReplyQueue(rows),
+    activeCount: convRes.count ?? rows.length,
+    agentNames,
+  }
+}
+
+// --- 7. Pipeline follow-ups --------------------------------------------
+
+export async function loadFollowUps(db: DB): Promise<FollowUpSummary> {
+  const [dealsRes, suggestedRes] = await Promise.all([
+    db
+      .from('deals')
+      .select('technical_visit_at, installation_date, quoted_at')
+      .eq('status', 'open'),
+    db
+      .from('conversations')
+      .select('id', { count: 'exact', head: true })
+      .neq('status', 'closed')
+      .not('close_suggested_at', 'is', null),
+  ])
+  if (dealsRes.error) throw dealsRes.error
+  if (suggestedRes.error) throw suggestedRes.error
+
+  return {
+    ...summarizeFollowUps((dealsRes.data ?? []) as FollowUpDealRow[]),
+    closeSuggested: suggestedRes.count ?? 0,
+  }
+}
+
+// --- 8. Delivery + automation health -----------------------------------
+
+export async function loadHealth(db: DB, accountId: string | null): Promise<HealthSummary> {
+  // Seven local days including today, the same window the 7-day chart uses.
+  const since = daysAgoStart(6).toISOString()
+  const count = { count: 'exact' as const, head: true }
+
+  const [config, failedSends, outbound, failedRuns, totalRuns, failedBroadcasts] =
+    await Promise.all([
+      accountId
+        ? db.from('whatsapp_config').select('status').eq('account_id', accountId).maybeSingle()
+        : Promise.resolve(null),
+      db
+        .from('messages')
+        .select('id', count)
+        .neq('sender_type', 'customer')
+        .eq('status', 'failed')
+        .gte('created_at', since),
+      db.from('messages').select('id', count).neq('sender_type', 'customer').gte('created_at', since),
+      db.from('automation_logs').select('id', count).eq('status', 'failed').gte('created_at', since),
+      db.from('automation_logs').select('id', count).gte('created_at', since),
+      db.from('broadcasts').select('id', count).eq('status', 'failed').gte('created_at', since),
+    ])
+
+  for (const res of [failedSends, outbound, failedRuns, totalRuns, failedBroadcasts]) {
+    if (res.error) throw res.error
+  }
+
+  // Same reading as the Inbox banner: no config row means not connected.
+  const whatsapp =
+    !config || config.error
+      ? 'unknown'
+      : config.data?.status === 'connected'
+        ? 'connected'
+        : 'disconnected'
+
+  return {
+    whatsapp,
+    failedSends: failedSends.count ?? 0,
+    outboundMessages: outbound.count ?? 0,
+    failedRuns: failedRuns.count ?? 0,
+    totalRuns: totalRuns.count ?? 0,
+    failedBroadcasts: failedBroadcasts.count ?? 0,
+  }
 }
